@@ -1,0 +1,3327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BeepTrack — Expiry & Barcode Manager</title>
+  <meta name="theme-color" content="#0ea5e9" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.47.10/dist/umd/supabase.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f3f4f6;
+      color: #111827;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+    .app-shell {
+      max-width: 480px;
+      margin: 0 auto;
+      min-height: 100vh;
+      background: #ffffff;
+      position: relative;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.08);
+      display: flex;
+      flex-direction: column;
+    }
+    @media (min-width: 640px) {
+      body { padding: 16px 0; }
+      .app-shell {
+        min-height: calc(100vh - 32px);
+        border-radius: 24px;
+        overflow: hidden;
+      }
+    }
+    /* Custom Spinner Picker */
+    .spinner-col {
+      height: 156px;
+      overflow-y: auto;
+      scroll-snap-type: y mandatory;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+      position: relative;
+    }
+    .spinner-col::-webkit-scrollbar { display: none; }
+    .spinner-item {
+      height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      scroll-snap-align: center;
+      font-size: 1.05rem;
+      color: #9ca3af;
+      cursor: pointer;
+      transition: color 0.15s, font-weight 0.15s, transform 0.15s;
+      user-select: none;
+    }
+    .spinner-item.active {
+      color: #111827;
+      font-weight: 700;
+      font-size: 1.15rem;
+    }
+    .spinner-highlight {
+      position: absolute;
+      top: 52px;
+      left: 6px;
+      right: 6px;
+      height: 52px;
+      border-top: 2px solid #0ea5e9;
+      border-bottom: 2px solid #0ea5e9;
+      pointer-events: none;
+    }
+    /* Scanner viewfinder corners */
+    .scan-corner {
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      border-color: #ffffff;
+      border-style: solid;
+    }
+    .scan-tl { top: 0; left: 0; border-width: 3px 0 0 3px; border-top-left-radius: 8px; }
+    .scan-tr { top: 0; right: 0; border-width: 3px 3px 0 0; border-top-right-radius: 8px; }
+    .scan-bl { bottom: 0; left: 0; border-width: 0 0 3px 3px; border-bottom-left-radius: 8px; }
+    .scan-br { bottom: 0; right: 0; border-width: 0 3px 3px 0; border-bottom-right-radius: 8px; }
+    @keyframes scanLine {
+      0%, 100% { top: 10%; }
+      50% { top: 88%; }
+    }
+    .scan-laser {
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, #38bdf8, #0ea5e9, #38bdf8, transparent);
+      box-shadow: 0 0 10px #0ea5e9;
+      animation: scanLine 2.2s ease-in-out infinite;
+    }
+    .pulse-dot {
+      animation: pulseRing 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6); }
+      70% { box-shadow: 0 0 0 7px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    #qr-reader video {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
+      border-radius: 12px;
+    }
+    #qr-reader { border: none !important; }
+    #qr-reader__dashboard, #qr-reader__header_message { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app-shell" id="app">
+    <!-- TOP BAR -->
+    <header class="sticky top-0 z-30 bg-white border-b border-gray-100 px-3 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btn-menu" class="p-2 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition" aria-label="Open menu">
+          <i data-lucide="menu" class="w-5 h-5 text-gray-800"></i>
+        </button>
+        <div class="min-w-0">
+          <h1 id="header-title" class="text-base font-bold text-gray-900 truncate leading-tight">All Products</h1>
+          <p id="header-team" class="text-[11px] font-medium text-gray-500 truncate">Kind Chameleon · Offline Ready</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button id="btn-top-sync" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 active:scale-95 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition" aria-label="Sync with server" title="Sync Group with Server">
+          <i id="top-sync-icon" data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span>Sync</span>
+        </button>
+        <button id="btn-alerts" class="relative p-2 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition" aria-label="Same-day alerts" title="Expiry Alerts">
+          <i data-lucide="bell" class="w-5 h-5 text-gray-700"></i>
+          <span id="alert-badge" class="hidden absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+        </button>
+        <button id="btn-invite" class="p-2 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition" aria-label="Invite team members" title="Team & Invite">
+          <i data-lucide="user-plus" class="w-5 h-5 text-gray-700"></i>
+        </button>
+        <button id="btn-search-toggle" class="p-2 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition" aria-label="Search products" title="Search">
+          <i data-lucide="search" class="w-5 h-5 text-gray-700"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- SEARCH BAR (Collapsible) -->
+    <div id="search-bar" class="hidden bg-white border-b border-gray-100 px-3 py-2.5">
+      <div class="relative flex items-center">
+        <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3"></i>
+        <input id="search-input" type="text" placeholder="Search product name, barcode, or qty..." class="w-full pl-9 pr-9 py-2 bg-gray-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition" />
+        <button id="btn-search-clear" class="hidden absolute right-2.5 p-1 text-gray-400 hover:text-gray-600" aria-label="Clear search">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- SAME-DAY EXPIRY ALERT BANNER -->
+    <div id="same-day-banner" class="hidden mx-3 mt-3 p-3 rounded-2xl bg-gradient-to-r from-red-50 to-amber-50 border border-red-200 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-red-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <i data-lucide="bell-ring" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <p id="banner-title" class="text-xs font-bold text-red-900 leading-tight">1 item expires TODAY!</p>
+          <p id="banner-sub" class="text-[11px] text-red-700 truncate">Tap to view same-day alerts & reminders</p>
+        </div>
+      </div>
+      <button id="btn-banner-view" class="shrink-0 px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 active:scale-95 transition">
+        View
+      </button>
+    </div>
+
+    <!-- QUICK FILTER PILLS -->
+    <div class="px-3 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+      <button data-filter="all" class="filter-pill px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-900 text-white shrink-0 transition">All</button>
+      <button data-filter="today" class="filter-pill px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200 shrink-0 transition">Today / Expired</button>
+      <button data-filter="soon" class="filter-pill px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200 shrink-0 transition">Within 7 Days</button>
+      <button data-filter="safe" class="filter-pill px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200 shrink-0 transition">Safe (8+ Days)</button>
+    </div>
+
+    <!-- MAIN PRODUCT LIST -->
+    <main id="product-list" class="flex-1 px-3 pb-24 space-y-4 overflow-y-auto">
+      <!-- Populated dynamically -->
+    </main>
+
+    <input id="quick-row-photo-input" type="file" accept="image/*" capture="environment" class="hidden" />
+    <input id="excel-import-input" type="file" class="hidden" />
+
+    <!-- FLOATING ADD / SCAN BUTTON -->
+    <button id="btn-fab-scan" class="fixed sm:absolute bottom-6 right-5 z-20 w-14 h-14 rounded-full bg-gray-950 text-white shadow-xl hover:bg-gray-800 active:scale-95 transition flex items-center justify-center" aria-label="Scan barcode or add product" title="Scan Barcode / Add">
+      <i data-lucide="plus" class="w-7 h-7"></i>
+    </button>
+
+    <!-- ================= SIDE DRAWER ================= -->
+    <div id="drawer-backdrop" class="hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] transition-opacity"></div>
+    <aside id="side-drawer" class="fixed top-0 left-0 bottom-0 z-50 w-72 max-w-[82vw] bg-[#1e1f22] text-gray-100 transform -translate-x-full transition-transform duration-200 flex flex-col">
+      <!-- Team Header -->
+      <div class="p-4 pt-6 border-b border-white/10">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-3 min-w-0">
+            <div id="drawer-avatar" class="w-11 h-11 rounded-full bg-sky-600 text-white font-bold text-lg flex items-center justify-center shrink-0">S</div>
+            <div class="min-w-0">
+              <p id="drawer-team-name" class="text-sm font-bold text-white truncate">Kind Chameleon</p>
+              <p id="drawer-user-name" class="text-xs text-gray-400 truncate">Suraj</p>
+            </div>
+          </div>
+          <button id="btn-switch-team" class="p-2 rounded-lg hover:bg-white/10 text-gray-300" title="Switch or Create Team">
+            <i data-lucide="arrow-left-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div class="mt-3 flex items-center gap-2">
+          <span id="drawer-sync-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Offline Local
+          </span>
+          <span id="drawer-member-count" class="text-[11px] text-gray-400">3 members</span>
+        </div>
+      </div>
+
+      <!-- Categories Section -->
+      <div class="flex-1 overflow-y-auto py-3">
+        <div class="px-4 py-1.5 flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-2">
+            <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i> Products
+          </span>
+          <button id="btn-add-category" class="text-xs text-sky-400 hover:text-sky-300 font-medium">+ Add</button>
+        </div>
+        <div id="drawer-categories" class="mt-1 space-y-0.5 px-2">
+          <!-- Dynamic categories -->
+        </div>
+
+        <div class="my-3 border-t border-white/10"></div>
+
+        <nav class="px-2 space-y-0.5">
+          <button id="nav-alerts" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm text-gray-200 hover:bg-white/10 transition">
+            <span class="flex items-center gap-3"><i data-lucide="bell-ring" class="w-4 h-4 text-amber-400"></i> Same-Day Alerts</span>
+            <span id="drawer-alert-count" class="text-xs px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-semibold">0</span>
+          </button>
+          <button id="nav-members" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-gray-200 hover:bg-white/10 transition">
+            <i data-lucide="users" class="w-4 h-4 text-sky-400"></i> Group Members & Invite
+          </button>
+          <button id="nav-excel" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-gray-200 hover:bg-white/10 transition">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-400"></i> Import / Export Excel
+          </button>
+          <button id="nav-deleted" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm text-gray-200 hover:bg-white/10 transition">
+            <span class="flex items-center gap-3"><i data-lucide="trash-2" class="w-4 h-4 text-gray-400"></i> Recently Deleted</span>
+            <span id="drawer-deleted-count" class="text-xs text-gray-400">0</span>
+          </button>
+          <button id="nav-settings" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-gray-200 hover:bg-white/10 transition">
+            <i data-lucide="settings" class="w-4 h-4 text-gray-400"></i> Settings & Server Sync
+          </button>
+          <button id="nav-share-app" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-gray-200 hover:bg-white/10 transition">
+            <i data-lucide="share-2" class="w-4 h-4 text-sky-400"></i> Share App / APK
+          </button>
+        </nav>
+      </div>
+
+      <div class="p-3 border-t border-white/10 text-[11px] text-gray-500 flex items-center justify-between">
+        <span>BeepTrack v1.0</span>
+        <span id="drawer-product-count">0 items</span>
+      </div>
+    </aside>
+
+    <!-- ================= MODAL 1: SCAN BARCODE ================= -->
+    <div id="modal-scanner" class="hidden fixed inset-0 z-50 bg-gray-950 text-white flex flex-col">
+      <div class="px-4 py-3.5 flex items-center justify-between bg-black/60 backdrop-blur-sm z-10">
+        <div class="flex items-center gap-3">
+          <button id="btn-scan-close" class="p-1.5 rounded-xl hover:bg-white/10" aria-label="Close scanner">
+            <i data-lucide="arrow-left" class="w-5 h-5"></i>
+          </button>
+          <span class="font-semibold text-base">Scan Barcode</span>
+        </div>
+        <button id="btn-scan-manual" class="text-xs font-bold tracking-wide uppercase px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition">
+          Enter Manually
+        </button>
+      </div>
+
+      <!-- Camera Viewport -->
+      <div class="flex-1 relative flex flex-col items-center justify-center p-4 overflow-hidden">
+        <div class="relative w-full max-w-sm aspect-[4/3] rounded-2xl bg-gray-900 overflow-hidden border border-white/10 flex items-center justify-center">
+          <div id="qr-reader" class="w-full h-full"></div>
+          <div id="scanner-placeholder" class="absolute inset-0 flex flex-col items-center justify-center p-5 text-center bg-gray-900/90">
+            <i data-lucide="scan-barcode" class="w-12 h-12 text-sky-400 mb-3"></i>
+            <p id="scanner-status-text" class="text-sm font-medium text-gray-200 mb-1">Camera Ready</p>
+            <p class="text-xs text-gray-400 mb-4">Point camera at product barcode to auto-extract name & pick expiry date.</p>
+            <button id="btn-start-camera" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold transition flex items-center gap-2">
+              <i data-lucide="camera" class="w-4 h-4"></i> Start Camera Scan
+            </button>
+          </div>
+          <!-- Viewfinder overlay -->
+          <div class="pointer-events-none absolute inset-6">
+            <div class="scan-corner scan-tl"></div>
+            <div class="scan-corner scan-tr"></div>
+            <div class="scan-corner scan-bl"></div>
+            <div class="scan-corner scan-br"></div>
+            <div class="scan-laser"></div>
+            <span class="absolute bottom-1 right-2 text-[11px] font-extrabold tracking-widest text-white/80">BEEP</span>
+          </div>
+        </div>
+
+        <!-- Quick Manual / Demo Barcode Bar -->
+        <div class="w-full max-w-sm mt-4 space-y-2.5">
+          <div class="flex gap-2">
+            <input id="quick-barcode-input" type="text" inputmode="numeric" placeholder="Type barcode (e.g. 8901058851427)" class="flex-1 px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/15 text-sm text-white placeholder-gray-400 focus:outline-none focus:border-sky-400" />
+            <button id="btn-quick-barcode-go" class="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shrink-0 transition">
+              Scan
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[11px] text-gray-400">Quick test:</span>
+            <button data-demo-barcode="8901058851427" class="demo-barcode-btn text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-sky-300 transition">Maggi (Internet)</button>
+            <button data-demo-barcode="0690225308380" class="demo-barcode-btn text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-emerald-300 transition">Biryani Masala (Local)</button>
+            <button data-demo-barcode="8901063092716" class="demo-barcode-btn text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-amber-300 transition">Britannia (Internet)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-4 py-4 bg-black/60 flex items-center justify-between">
+        <p class="text-[11px] text-gray-400">Auto-lookup via Open Food Facts + Local Memory</p>
+        <button id="btn-no-barcode" class="px-4 py-2 rounded-full border border-white/40 text-xs font-semibold hover:bg-white/10 transition">
+          No Barcode
+        </button>
+      </div>
+    </div>
+
+    <!-- ================= MODAL 2: SELECT EXPIRATION DATE (SPINNER / CALENDAR) ================= -->
+    <div id="modal-date-picker" class="hidden fixed inset-0 z-[60] bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4">
+      <div class="bg-white w-full max-w-xs rounded-2xl shadow-2xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-sky-400/70 flex items-center justify-between">
+          <h2 class="text-base font-semibold text-sky-500">Select expiration date.</h2>
+          <button id="btn-toggle-picker-mode" class="text-[11px] font-semibold text-gray-500 hover:text-sky-600 px-2 py-1 rounded-lg bg-gray-100">
+            Calendar
+          </button>
+        </div>
+
+        <!-- Spinner Mode -->
+        <div id="date-spinner-view" class="p-4">
+          <div class="relative grid grid-cols-3 gap-2">
+            <div class="spinner-highlight"></div>
+            <div id="spin-month" class="spinner-col"></div>
+            <div id="spin-day" class="spinner-col"></div>
+            <div id="spin-year" class="spinner-col"></div>
+          </div>
+          <!-- Quick Offset Chips -->
+          <div class="mt-3 flex items-center justify-center gap-1.5 flex-wrap">
+            <button data-offset="0" class="date-quick-btn px-2.5 py-1 rounded-lg bg-red-50 text-red-700 text-[11px] font-semibold hover:bg-red-100">Today</button>
+            <button data-offset="1" class="date-quick-btn px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 text-[11px] font-semibold hover:bg-amber-100">+1 Day</button>
+            <button data-offset="7" class="date-quick-btn px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700 text-[11px] font-semibold hover:bg-gray-200">+7 Days</button>
+            <button data-offset="30" class="date-quick-btn px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700 text-[11px] font-semibold hover:bg-gray-200">+1 Mo</button>
+          </div>
+        </div>
+
+        <!-- Native Calendar Mode -->
+        <div id="date-calendar-view" class="hidden p-5">
+          <label class="block text-xs font-medium text-gray-500 mb-2">Choose Date</label>
+          <input id="native-date-input" type="date" class="w-full px-3.5 py-3 rounded-xl border border-gray-300 text-base font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+        </div>
+
+        <div class="grid grid-cols-2 border-t border-gray-100">
+          <button id="btn-date-cancel" class="py-3.5 text-sm font-semibold text-gray-600 hover:bg-gray-50 border-r border-gray-100">Cancel</button>
+          <button id="btn-date-ok" class="py-3.5 text-sm font-bold text-gray-900 hover:bg-sky-50">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= MODAL 3: ADD / EDIT PRODUCT ================= -->
+    <div id="modal-product" class="hidden fixed inset-0 z-50 bg-white flex flex-col max-w-[480px] mx-auto">
+      <div class="px-4 py-3.5 border-b border-gray-100 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <button id="btn-product-back" class="p-1.5 rounded-xl hover:bg-gray-100" aria-label="Back">
+            <i data-lucide="arrow-left" class="w-5 h-5 text-gray-800"></i>
+          </button>
+          <h2 id="product-modal-title" class="text-base font-bold text-gray-900">Edit Product</h2>
+        </div>
+        <button id="btn-product-save" class="text-sm font-bold text-sky-600 hover:text-sky-700 px-3 py-1.5 rounded-xl hover:bg-sky-50 transition">
+          SAVE
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 space-y-4">
+        <!-- Photo & Barcode Pill -->
+        <div class="flex flex-col items-center">
+          <div class="w-full flex items-center justify-between text-xs text-gray-400 mb-1">
+            <span id="product-created-date">Added today</span>
+            <span id="lookup-status" class="text-sky-600 font-medium"></span>
+          </div>
+          <div class="relative">
+            <div id="product-photo-preview" class="w-28 h-28 rounded-2xl bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden text-4xl">
+              📦
+            </div>
+            <label for="product-photo-input" class="absolute -bottom-1.5 -right-1.5 w-8 h-8 rounded-full bg-gray-800 text-white flex items-center justify-center shadow-md cursor-pointer hover:bg-gray-700">
+              <i data-lucide="camera" class="w-4 h-4"></i>
+            </label>
+            <input id="product-photo-input" type="file" accept="image/*" capture="environment" class="hidden" />
+          </div>
+
+          <!-- Barcode Row -->
+          <div class="mt-3 flex items-center gap-1.5">
+            <input id="field-barcode" type="text" placeholder="No barcode" class="text-center text-xs font-mono text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 w-44 focus:outline-none focus:border-sky-500" />
+            <button id="btn-lookup-internet" type="button" class="px-2.5 py-1.5 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold hover:bg-sky-100 flex items-center gap-1 transition" title="Fetch name from Internet">
+              <i data-lucide="globe" class="w-3.5 h-3.5"></i> Fetch
+            </button>
+          </div>
+        </div>
+
+        <!-- Product Name -->
+        <div class="border-t border-gray-100 pt-3">
+          <label class="flex items-center gap-3">
+            <i data-lucide="shopping-cart" class="w-5 h-5 text-gray-400 shrink-0"></i>
+            <input id="field-name" type="text" placeholder="Product name (manual or auto-extracted)" class="w-full py-2 text-sm font-medium text-gray-900 border-b border-gray-200 focus:outline-none focus:border-sky-500" />
+          </label>
+        </div>
+
+        <!-- Expiry Date -->
+        <div>
+          <button id="btn-open-date-from-edit" type="button" class="w-full flex items-center justify-between py-2.5 border-b border-gray-200 text-left hover:bg-gray-50 rounded-lg px-1 transition">
+            <span class="flex items-center gap-3">
+              <i data-lucide="calendar" class="w-5 h-5 text-gray-400"></i>
+              <span id="field-expiry-display" class="text-sm font-semibold text-gray-900">Nov 30, 2026</span>
+            </span>
+            <span id="field-expiry-badge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">1 day left</span>
+          </button>
+        </div>
+
+        <!-- Category -->
+        <div class="flex items-center gap-3">
+          <i data-lucide="tag" class="w-5 h-5 text-gray-400 shrink-0"></i>
+          <select id="field-category" class="w-full py-2.5 text-sm font-medium text-gray-800 bg-transparent border-b border-gray-200 focus:outline-none focus:border-sky-500">
+            <!-- Populated dynamically -->
+          </select>
+        </div>
+
+        <!-- Quantity (pc) -->
+        <div class="flex items-center gap-3">
+          <i data-lucide="package" class="w-5 h-5 text-gray-400 shrink-0"></i>
+          <div class="flex-1 flex items-center justify-between border-b border-gray-200 py-1.5 gap-2">
+            <input id="field-qty" type="text" value="1pc" placeholder="e.g. 2pc, 5 boxes" class="w-full text-sm font-medium text-gray-900 focus:outline-none" />
+            <div class="flex items-center gap-1 shrink-0">
+              <button id="btn-qty-minus" type="button" class="w-7 h-7 rounded-lg bg-gray-100 hover:bg-gray-200 font-bold text-gray-700">−</button>
+              <button id="btn-qty-plus" type="button" class="w-7 h-7 rounded-lg bg-gray-100 hover:bg-gray-200 font-bold text-gray-700">+</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Notes -->
+        <div class="flex items-start gap-3">
+          <i data-lucide="sticky-note" class="w-5 h-5 text-gray-400 shrink-0 mt-2"></i>
+          <textarea id="field-note" rows="2" placeholder="Optional note (batch, shelf, supplier...)" class="w-full py-2 text-sm text-gray-800 border-b border-gray-200 focus:outline-none focus:border-sky-500 resize-none"></textarea>
+        </div>
+
+        <!-- Add Another Expiry Batch Button (for existing products with multiple expiry dates) -->
+        <div id="edit-add-batch-wrap" class="hidden pt-2">
+          <button id="btn-edit-add-batch" type="button" class="w-full py-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 text-xs font-bold hover:bg-sky-100 flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="calendar-plus" class="w-4 h-4"></i> + Add Another Expiry Date for This Product
+          </button>
+        </div>
+
+        <!-- Delete Button -->
+        <div class="pt-2">
+          <button id="btn-product-delete" type="button" class="hidden w-full py-3 rounded-xl bg-gray-950 text-white text-xs font-bold tracking-wider uppercase hover:bg-red-600 transition">
+            DELETE
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= MODAL 4: INVITE & GROUP MEMBERS ================= -->
+    <div id="modal-members" class="hidden fixed inset-0 z-50 bg-white flex flex-col max-w-[480px] mx-auto">
+      <div class="px-4 py-3.5 border-b border-gray-100 flex items-center gap-3">
+        <button id="btn-members-back" class="p-1.5 rounded-xl hover:bg-gray-100" aria-label="Back">
+          <i data-lucide="arrow-left" class="w-5 h-5 text-gray-800"></i>
+        </button>
+        <h2 class="text-base font-bold text-gray-900">Group & Invite Members</h2>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 space-y-5">
+        <div class="text-center pt-1">
+          <h3 class="text-lg font-bold text-gray-900">Invite Team Members</h3>
+          <p class="text-xs text-gray-500 mt-1">Share product expiration dates with your shop or family group.</p>
+        </div>
+
+        <!-- Share Invite Link Card -->
+        <div class="p-4 rounded-2xl border border-gray-200 bg-gray-50/70 space-y-3">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-full bg-amber-400 text-white flex items-center justify-center shrink-0">
+              <i data-lucide="share-2" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <p class="text-sm font-bold text-gray-900">Share Group Invite / Sync Code</p>
+              <p class="text-xs text-gray-500">Send via WhatsApp, SMS, or copy code to sync offline.</p>
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <button id="btn-copy-invite" class="flex-1 py-2.5 rounded-xl bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800 transition flex items-center justify-center gap-1.5">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy Invite Code
+            </button>
+            <button id="btn-export-json" class="px-3.5 py-2.5 rounded-xl bg-white border border-gray-300 text-gray-800 text-xs font-semibold hover:bg-gray-100 transition flex items-center gap-1.5">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> Backup JSON
+            </button>
+          </div>
+        </div>
+
+        <!-- Join / Import Group -->
+        <div class="p-4 rounded-2xl border border-gray-200 space-y-2.5">
+          <p class="text-xs font-bold text-gray-800">Join / Import Shared Group Code</p>
+          <textarea id="import-code-input" rows="2" placeholder="Paste teammate's invite code here to load their group..." class="w-full p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs font-mono focus:outline-none focus:border-sky-500"></textarea>
+          <button id="btn-import-code" class="w-full py-2 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700 transition">
+            Import & Join Group
+          </button>
+        </div>
+
+        <!-- Add Member Manually -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-bold uppercase tracking-wider text-gray-500">Current Group Members</p>
+            <span id="members-count-badge" class="text-xs font-semibold text-sky-600">3 members</span>
+          </div>
+          <div class="flex gap-2">
+            <input id="new-member-name" type="text" placeholder="Add member name (e.g. Rahul)" class="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-sky-500" />
+            <button id="btn-add-member" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold hover:bg-gray-800 transition">Add</button>
+          </div>
+          <div id="members-list" class="space-y-2 pt-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= MODAL 5: SAME-DAY ALERTS CENTER ================= -->
+    <div id="modal-alerts" class="hidden fixed inset-0 z-50 bg-white flex flex-col max-w-[480px] mx-auto">
+      <div class="px-4 py-3.5 border-b border-gray-100 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <button id="btn-alerts-back" class="p-1.5 rounded-xl hover:bg-gray-100" aria-label="Back">
+            <i data-lucide="arrow-left" class="w-5 h-5 text-gray-800"></i>
+          </button>
+          <h2 class="text-base font-bold text-gray-900">Same-Day Expiry Alerts</h2>
+        </div>
+        <button id="btn-test-alert" class="text-xs font-bold text-sky-600 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 transition">
+          Test Alert
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 space-y-4">
+        <!-- Notification Controls -->
+        <div class="p-4 rounded-2xl bg-sky-50 border border-sky-200 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <p class="text-sm font-bold text-sky-950">Same-Day Alert System</p>
+              <p id="notif-permission-status" class="text-xs text-sky-800 mt-0.5">Alerts fire on expiry day with sound + notification.</p>
+            </div>
+            <i data-lucide="bell-ring" class="w-5 h-5 text-sky-600 shrink-0"></i>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-enable-notif" class="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700 transition">
+              Enable Browser Alerts
+            </button>
+            <button id="btn-download-ics" class="px-3.5 py-2 rounded-xl bg-white border border-sky-300 text-sky-800 text-xs font-bold hover:bg-sky-100 transition flex items-center gap-1.5">
+              <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> Add to Phone Calendar (.ics)
+            </button>
+          </div>
+        </div>
+
+        <!-- Today / Expired List -->
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-red-600 mb-2">Action Needed Today & Expired</h3>
+          <div id="alerts-today-list" class="space-y-2">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- Upcoming Alerts -->
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-amber-600 mb-2">Expiring Next (1–3 Days)</h3>
+          <div id="alerts-soon-list" class="space-y-2">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= MODAL 6: SETTINGS & SERVER SYNC ================= -->
+    <div id="modal-settings" class="hidden fixed inset-0 z-50 bg-white flex flex-col max-w-[480px] mx-auto">
+      <div class="px-4 py-3.5 border-b border-gray-100 flex items-center gap-3">
+        <button id="btn-settings-back" class="p-1.5 rounded-xl hover:bg-gray-100" aria-label="Back">
+          <i data-lucide="arrow-left" class="w-5 h-5 text-gray-800"></i>
+        </button>
+        <h2 class="text-base font-bold text-gray-900">Settings</h2>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 space-y-6">
+        <!-- Account Settings -->
+        <section class="space-y-3">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-400">Account & Alert Settings</h3>
+          <div class="flex items-center justify-between py-2 border-b border-gray-100 gap-3">
+            <span class="text-sm font-medium text-gray-700">User Name</span>
+            <input id="set-username" type="text" class="text-right text-sm font-semibold text-gray-900 focus:outline-none focus:text-sky-600 w-44" />
+          </div>
+          <div class="flex items-center justify-between py-2 border-b border-gray-100 gap-3">
+            <span class="text-sm font-medium text-gray-700">Daily Alert Times</span>
+            <input id="set-notif-times" type="text" placeholder="09:00, 12:00, 18:00" class="text-right text-sm font-semibold text-gray-900 focus:outline-none focus:text-sky-600 w-44" />
+          </div>
+          <div class="flex items-center justify-between py-2 border-b border-gray-100">
+            <span class="text-sm font-medium text-gray-700">Date Input Method</span>
+            <select id="set-date-method" class="text-sm font-semibold text-gray-900 bg-transparent focus:outline-none">
+              <option value="spinner">Spinner</option>
+              <option value="calendar">Calendar</option>
+            </select>
+          </div>
+          <div class="flex items-center justify-between py-2 border-b border-gray-100">
+            <span class="text-sm font-medium text-gray-700">Scan Beep & Alert Sound</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input id="set-sound" type="checkbox" class="sr-only peer" checked />
+              <div class="w-11 h-6 bg-gray-200 rounded-full peer peer-checked:bg-sky-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+            </label>
+          </div>
+        </section>
+
+        <!-- Team Settings -->
+        <section class="space-y-3">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-gray-400">Team Settings</h3>
+          <div class="flex items-center justify-between py-2 border-b border-gray-100 gap-3">
+            <span class="text-sm font-medium text-gray-700">Active Team Name</span>
+            <input id="set-teamname" type="text" class="text-right text-sm font-semibold text-gray-900 focus:outline-none focus:text-sky-600 w-44" />
+          </div>
+          <div class="flex items-center justify-between py-2 border-b border-gray-100">
+            <span class="text-sm font-medium text-gray-700">Time Zone</span>
+            <span class="text-sm font-semibold text-gray-600">GMT+05:30 (IST)</span>
+          </div>
+          <button id="btn-create-team" class="w-full py-2.5 rounded-xl border border-gray-300 text-xs font-bold text-gray-800 hover:bg-gray-50 transition">
+            + Add New Team / Group
+          </button>
+        </section>
+
+        <!-- Optional Render Server Sync -->
+        <section class="space-y-3 p-4 rounded-2xl bg-gray-50 border border-gray-200">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-gray-700">Server Sync (Optional)</h3>
+            <span id="server-sync-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-gray-200 text-gray-700">Offline Mode</span>
+          </div>
+          <p class="text-xs text-gray-500 leading-relaxed">
+            App works 100% offline. If you deploy the included Python sync server on Render, enter your HTTPS URL below to sync group items live across phones.
+          </p>
+          <input id="set-server-url" type="url" placeholder="https://your-render-app.onrender.com" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-mono focus:outline-none focus:border-sky-500" />
+          <input id="set-sb-url" type="url" placeholder="Supabase URL (for Google Sign-In)" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-mono focus:outline-none focus:border-sky-500" />
+          <input id="set-sb-anon" type="text" placeholder="Supabase Publishable Key (sb_publishable_...)" class="w-full px-3 py-2 rounded-xl bg-white border border-gray-200 text-xs font-mono focus:outline-none focus:border-sky-500" />
+          <div class="flex gap-2">
+            <button id="btn-sync-now" class="flex-1 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700 transition">Sync Now</button>
+            <button id="btn-save-settings" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold hover:bg-gray-800 transition">Save</button>
+          </div>
+        </section>
+
+        <!-- Excel Import & Export -->
+        <section class="space-y-2.5 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-800">Excel Import & Export</h3>
+            <span class="text-[11px] font-semibold text-emerald-700">.xlsx / .csv / .abb</span>
+          </div>
+          <p class="text-xs text-emerald-900/70">Bulk-import products from Excel or download your full expiry list as an Excel sheet.</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-settings-export-xlsx" type="button" class="py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">Export Excel</button>
+            <button id="btn-settings-import-xlsx" type="button" class="py-2 rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 text-xs font-bold transition">Import Excel</button>
+          </div>
+        </section>
+
+                <!-- Share App & APK -->
+        <section class="space-y-2.5 p-4 rounded-2xl bg-sky-50/70 border border-sky-200">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-sky-900">Share App &amp; APK</h3>
+            <span class="text-[11px] font-semibold text-sky-700">Android</span>
+          </div>
+          <p class="text-xs text-sky-900/75">Share this app link or your hosted APK with others — every new user logs into their own private account.</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-share-app" type="button" class="py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="share-2" class="w-3.5 h-3.5"></i> Share App
+            </button>
+            <button id="btn-share-apk" type="button" class="py-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="smartphone" class="w-3.5 h-3.5"></i> Get / Share APK
+            </button>
+          </div>
+        </section>
+
+        <!-- Account Session / Logout -->
+        <section class="flex items-center justify-between p-3.5 rounded-2xl bg-gray-50 border border-gray-200">
+          <div class="min-w-0">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Logged In Account</p>
+            <p id="set-logged-account" class="text-xs font-bold text-gray-900 truncate">Offline Guest</p>
+          </div>
+          <button id="btn-logout" type="button" class="px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold border border-red-200 transition">
+            Logout / Switch
+          </button>
+        </section>
+
+                <!-- Barcode Memory Cache -->
+        <section class="space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-gray-400">Saved Barcode Memory</h3>
+            <span id="barcode-cache-count" class="text-xs font-semibold text-gray-600">0 barcodes</span>
+          </div>
+          <p class="text-xs text-gray-500">Every barcode you scan or name is remembered offline so future scans auto-fill instantly.</p>
+        </section>
+      </div>
+    </div>
+
+    <!-- ================= MODAL 7: RECENTLY DELETED / TEAM SWITCHER / PROMPT ================= -->
+    <div id="modal-generic" class="hidden fixed inset-0 z-[70] bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-3">
+      <div class="bg-white w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden max-h-[80vh] flex flex-col">
+        <div class="px-4 py-3.5 border-b border-gray-100 flex items-center justify-between">
+          <h3 id="generic-title" class="text-sm font-bold text-gray-900">Title</h3>
+          <button id="btn-generic-close" class="p-1 rounded-lg hover:bg-gray-100 text-gray-500">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div id="generic-body" class="p-4 overflow-y-auto space-y-3"></div>
+      </div>
+    </div>
+
+    <!-- ================= MODAL 8: GOOGLE SIGN-IN ================= -->
+    <div id="modal-auth" class="hidden fixed inset-0 z-[75] bg-gradient-to-b from-sky-600 via-sky-700 to-gray-950 flex items-center justify-center p-4">
+      <div class="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden p-6 space-y-5">
+        <div class="text-center space-y-1.5">
+          <div class="w-16 h-16 mx-auto rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-lg">
+            <i data-lucide="scan-barcode" class="w-9 h-9"></i>
+          </div>
+          <h2 class="text-xl font-extrabold text-gray-900">BeepTrack</h2>
+          <p class="text-xs text-gray-500">Private Expiry &amp; Barcode Manager with Cloud Sync</p>
+        </div>
+
+        <div class="space-y-3">
+          <button type="button" id="btn-google-signin" class="w-full py-3.5 px-4 rounded-xl bg-white border-2 border-gray-200 hover:border-sky-400 hover:bg-sky-50/40 active:scale-[0.98] text-gray-900 text-sm font-bold flex items-center justify-center gap-3 shadow-sm transition">
+            <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <div class="pt-1">
+            <label class="block text-[11px] font-bold text-gray-500 mb-1">Join Existing Team Code (Optional)</label>
+            <input id="auth-teamcode" type="text" placeholder="Leave blank for your own private list (e.g. KC-7912)" class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs font-mono focus:outline-none focus:border-sky-500" />
+          </div>
+
+          <p id="auth-error" class="hidden text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2"></p>
+        </div>
+
+        <div class="pt-1 border-t border-gray-100 space-y-2">
+          <button type="button" id="btn-auth-guest" class="w-full py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-bold text-gray-700 transition">
+            Continue Offline (No Login Needed)
+          </button>
+          <p class="text-[10px] text-center text-gray-400">Every Google account gets its own private expiry list &amp; cloud photo backup.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast" class="hidden fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-xl bg-gray-900 text-white text-xs font-semibold shadow-lg whitespace-nowrap max-w-[90vw] truncate"></div>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'beeptrack_state_v1';
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+      // Helper: Format YYYY-MM-DD in local timezone
+      function toISODate(d) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      }
+
+      function addDaysISO(offset) {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        d.setDate(d.getDate() + offset);
+        return toISODate(d);
+      }
+
+      function daysLeft(isoDate) {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const [y, m, d] = isoDate.split('-').map(Number);
+        const target = new Date(y, m - 1, d);
+        return Math.round((target - today) / 86400000);
+      }
+
+      function formatDisplayDate(isoDate) {
+        const [y, m, d] = isoDate.split('-').map(Number);
+        return `${MONTHS[m - 1]} ${d}, ${y}`;
+      }
+
+      function uid() {
+        return 'id_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      }
+
+      // ================= PERSISTENT INDEXEDDB PHOTO STORE =================
+      // Stores product & barcode photos in IndexedDB (100MB+ capacity, survives app restarts & offline)
+      const PHOTO_DB_NAME = 'beeptrack_photos_db';
+      const PHOTO_STORE = 'photos';
+      let photoCache = {}; // key -> dataURL (stored permanently on device in IndexedDB)
+
+      // Ask browser/Android WebView for persistent storage so device never evicts offline photos
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(() => {});
+      }
+
+      function openPhotoDB() {
+        return new Promise((resolve, reject) => {
+          if (typeof indexedDB === 'undefined') { resolve(null); return; }
+          try {
+            const req = indexedDB.open(PHOTO_DB_NAME, 1);
+            req.onupgradeneeded = (e) => {
+              const db = e.target.result;
+              if (!db.objectStoreNames.contains(PHOTO_STORE)) {
+                db.createObjectStore(PHOTO_STORE);
+              }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      }
+
+      async function savePhotoToDB(key, dataUrl, fromServer = false) {
+        if (!key || !dataUrl) return;
+        photoCache[key] = dataUrl;
+        if (!Array.isArray(state.syncedPhotoKeys)) state.syncedPhotoKeys = [];
+        if (fromServer) {
+          if (!state.syncedPhotoKeys.includes(key)) state.syncedPhotoKeys.push(key);
+        } else {
+          state.syncedPhotoKeys = state.syncedPhotoKeys.filter(k => k !== key);
+        }
+        const db = await openPhotoDB();
+        if (!db) return;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(PHOTO_STORE, 'readwrite');
+            tx.objectStore(PHOTO_STORE).put(dataUrl, key);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch (e) {
+            resolve(false);
+          }
+        });
+      }
+
+      async function loadAllPhotosFromDB() {
+        const db = await openPhotoDB();
+        if (!db) return;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(PHOTO_STORE, 'readonly');
+            const store = tx.objectStore(PHOTO_STORE);
+            const req = store.openCursor();
+            req.onsuccess = (e) => {
+              const cursor = e.target.result;
+              if (cursor) {
+                photoCache[cursor.key] = cursor.value;
+                cursor.continue();
+              } else {
+                resolve(true);
+              }
+            };
+            req.onerror = () => resolve(false);
+          } catch (e) {
+            resolve(false);
+          }
+        });
+      }
+
+      function getProductPhoto(p) {
+        if (!p) return '';
+        if (p.photoKey && photoCache[p.photoKey]) return photoCache[p.photoKey];
+        if (p.barcode && photoCache['bc_' + p.barcode]) return photoCache['bc_' + p.barcode];
+        if (p.photo && p.photo.startsWith('data:')) return p.photo;
+        if (p.photo && p.photo.startsWith('http')) return p.photo;
+        return '';
+      }
+
+      // Default initial state with realistic items inspired by user's screenshots + 1 same-day item
+      function createDefaultState() {
+        const teamId = 'team_main';
+        return {
+          authUser: null,
+          userName: 'My Store',
+          activeTeamId: teamId,
+          activeCategory: 'ALL',
+          activeFilter: 'all',
+          searchQuery: '',
+          settings: {
+            dateMethod: 'spinner',
+            sound: true,
+            notifTimes: '09:00, 12:00, 18:00',
+            serverUrl: 'https://expiry-3pyr.onrender.com',
+            supabaseUrl: '',
+            supabaseAnonKey: ''
+          },
+          syncedPhotoKeys: [],
+          barcodeCache: {
+            '0690225308380': { name: 'India Gate Lucknowi Biryani Masala', emoji: '🍛', category: 'Spices & Masala' },
+            '8901262010023': { name: 'Amul Taaza Toned Milk 500ml', emoji: '🥛', category: 'Dairy' },
+            '8901058851427': { name: 'Maggi 2-Minute Masala Noodles', emoji: '🍜', category: 'Snacks' },
+            '8901063092716': { name: 'Britannia Good Day Cashew Cookies', emoji: '🍪', category: 'Snacks' }
+          },
+          teams: [
+            {
+              id: teamId,
+              name: 'Kind Chameleon',
+              inviteCode: 'USR-' + Math.floor(100000 + Math.random() * 900000),
+              members: [
+                { id: 'm1', name: 'Suraj', role: 'Admin' },
+                { id: 'm2', name: 'Aman', role: 'Staff' },
+                { id: 'm3', name: 'Priya', role: 'Staff' }
+              ],
+              categories: ['Uncategorized', 'Dairy', 'Spices & Masala', 'Snacks', 'Beverages'],
+              products: [
+                {
+                  id: 'p_today',
+                  barcode: '8901262010023',
+                  name: 'Amul Taaza Toned Milk 500ml',
+                  expiryDate: addDaysISO(0),
+                  category: 'Dairy',
+                  qty: '2pc',
+                  note: 'Front fridge shelf — Same-day expiry alert!',
+                  photo: '',
+                  emoji: '🥛',
+                  createdAt: addDaysISO(-2),
+                  addedBy: 'Suraj'
+                },
+                {
+                  id: 'p_1',
+                  barcode: '0690225308380',
+                  name: 'India Gate Lucknowi Biryani Masala',
+                  expiryDate: addDaysISO(1),
+                  category: 'Spices & Masala',
+                  qty: '2pc',
+                  note: 'Rack A2',
+                  photo: '',
+                  emoji: '🍛',
+                  createdAt: addDaysISO(-1),
+                  addedBy: 'Suraj'
+                },
+                {
+                  id: 'p_2',
+                  barcode: '',
+                  name: 'Eve Easy Chef Mutton Curry Mix',
+                  expiryDate: addDaysISO(1),
+                  category: 'Spices & Masala',
+                  qty: '1pc',
+                  note: '',
+                  photo: '',
+                  emoji: '🍲',
+                  createdAt: addDaysISO(-1),
+                  addedBy: 'Aman'
+                },
+                {
+                  id: 'p_3',
+                  barcode: '',
+                  name: 'Moong Badi',
+                  expiryDate: addDaysISO(3),
+                  category: 'Uncategorized',
+                  qty: '1pc',
+                  note: '',
+                  photo: '',
+                  emoji: '🫘',
+                  createdAt: addDaysISO(-3),
+                  addedBy: 'Priya'
+                },
+                {
+                  id: 'p_4',
+                  barcode: '7622201425302',
+                  name: 'Oreo Toffee Crunch 275g',
+                  expiryDate: addDaysISO(3),
+                  category: 'Snacks',
+                  qty: '1pc',
+                  note: '',
+                  photo: '',
+                  emoji: '🍪',
+                  createdAt: addDaysISO(-2),
+                  addedBy: 'Suraj'
+                }
+              ],
+              deleted: [],
+              deletedIds: {},
+              restoredIds: {}
+            }
+          ]
+        };
+      }
+
+      let state = loadState();
+      let html5QrScanner = null;
+      let isCameraRunning = false;
+      let isHandlingScan = false;
+      let editingProductId = null;
+      let draftProduct = null;
+      let pickerCallback = null;
+      let pickerDate = { year: new Date().getFullYear(), month: new Date().getMonth(), day: new Date().getDate() };
+      let alertedTodayIds = new Set();
+      let quickPhotoTargetId = null;
+
+      function compressImageFile(file, maxDim = 240, quality = 0.72) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const canvas = document.createElement('canvas');
+              let w = img.width;
+              let h = img.height;
+              if (w > h) {
+                if (w > maxDim) { h = Math.round((h * maxDim) / w); w = maxDim; }
+              } else {
+                if (h > maxDim) { w = Math.round((w * maxDim) / h); h = maxDim; }
+              }
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, w, h);
+              try {
+                resolve(canvas.toDataURL('image/jpeg', quality));
+              } catch (e) {
+                resolve(reader.result);
+              }
+            };
+            img.onerror = () => resolve(reader.result);
+            img.src = reader.result;
+          };
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.teams) && parsed.teams.length > 0) {
+              if (!parsed.settings) parsed.settings = {};
+              if (!parsed.settings.serverUrl) parsed.settings.serverUrl = 'https://expiry-3pyr.onrender.com';
+              return parsed;
+            }
+          }
+        } catch (e) {}
+        return createDefaultState();
+      }
+
+      function saveState(triggerSync = true) {
+        try {
+          // Strip large base64 data URIs from localStorage copy since IndexedDB stores them reliably
+          const cleanCopy = JSON.parse(JSON.stringify(state));
+          (cleanCopy.teams || []).forEach(t => {
+            (t.products || []).forEach(p => {
+              if (p.photo && p.photo.startsWith('data:')) p.photo = '';
+            });
+            (t.deleted || []).forEach(p => {
+              if (p.photo && p.photo.startsWith('data:')) p.photo = '';
+            });
+          });
+          Object.keys(cleanCopy.barcodeCache || {}).forEach(bc => {
+            if (cleanCopy.barcodeCache[bc] && cleanCopy.barcodeCache[bc].photo && cleanCopy.barcodeCache[bc].photo.startsWith('data:')) {
+              cleanCopy.barcodeCache[bc].photo = '';
+            }
+          });
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanCopy));
+        } catch (e) {}
+        scheduleNativeExpiryAlarms();
+        if (triggerSync) scheduleAutoSync(false);
+      }
+
+      function getActiveTeam() {
+        return state.teams.find(t => t.id === state.activeTeamId) || state.teams[0];
+      }
+
+      // Web Audio Beep & Alert Chime
+      function playBeep(type = 'scan') {
+        if (!state.settings.sound) return;
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          if (type === 'scan') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(1480, ctx.currentTime);
+            gain.gain.setValueAtTime(0.18, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.14);
+          } else {
+            // Double alert chime
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.setValueAtTime(1174, ctx.currentTime + 0.14);
+            gain.gain.setValueAtTime(0.2, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.35);
+          }
+        } catch (e) {}
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+      }
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => showToast('Copied to clipboard!')).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('Copied to clipboard!'); } catch (e) { showToast('Copy failed'); }
+        document.body.removeChild(ta);
+      }
+
+      // ================= RENDERING =================
+      function renderAll() {
+        const team = getActiveTeam();
+        // Header
+        document.getElementById('header-title').textContent = state.activeCategory === 'ALL' ? 'All Products' : state.activeCategory;
+        const syncModeText = state.settings.serverUrl ? 'Auto-Sync On' : 'Offline Ready';
+        document.getElementById('header-team').textContent = `${team.name} · ${syncModeText}`;
+
+        // Alerts calculation
+        const todayOrExpired = team.products.filter(p => daysLeft(p.expiryDate) <= 0);
+        const todayOnly = team.products.filter(p => daysLeft(p.expiryDate) === 0);
+        const expiredOnly = team.products.filter(p => daysLeft(p.expiryDate) < 0);
+
+        const alertBadge = document.getElementById('alert-badge');
+        if (todayOrExpired.length > 0) {
+          alertBadge.textContent = todayOrExpired.length;
+          alertBadge.classList.remove('hidden');
+        } else {
+          alertBadge.classList.add('hidden');
+        }
+
+        // Same-Day Banner
+        const banner = document.getElementById('same-day-banner');
+        if (todayOrExpired.length > 0) {
+          banner.classList.remove('hidden');
+          const parts = [];
+          if (todayOnly.length > 0) parts.push(`${todayOnly.length} expiring TODAY`);
+          if (expiredOnly.length > 0) parts.push(`${expiredOnly.length} expired`);
+          document.getElementById('banner-title').textContent = `Alert: ${parts.join(' & ')}!`;
+          document.getElementById('banner-sub').textContent = todayOrExpired.map(p => p.name).slice(0, 2).join(', ');
+        } else {
+          banner.classList.add('hidden');
+        }
+
+        // Filter pills active state
+        document.querySelectorAll('.filter-pill').forEach(btn => {
+          const active = btn.dataset.filter === state.activeFilter;
+          btn.className = active
+            ? 'filter-pill px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-900 text-white shrink-0 transition'
+            : 'filter-pill px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200 shrink-0 transition';
+        });
+
+        renderProductList(team);
+        renderDrawer(team);
+        lucide.createIcons();
+      }
+
+      function renderProductList(team) {
+        const container = document.getElementById('product-list');
+        let items = [...team.products];
+
+        // Category filter
+        if (state.activeCategory !== 'ALL') {
+          items = items.filter(p => p.category === state.activeCategory);
+        }
+        // Quick filter
+        if (state.activeFilter === 'today') {
+          items = items.filter(p => daysLeft(p.expiryDate) <= 0);
+        } else if (state.activeFilter === 'soon') {
+          items = items.filter(p => { const d = daysLeft(p.expiryDate); return d >= 0 && d <= 7; });
+        } else if (state.activeFilter === 'safe') {
+          items = items.filter(p => daysLeft(p.expiryDate) > 7);
+        }
+        // Search
+        const q = state.searchQuery.trim().toLowerCase();
+        if (q) {
+          items = items.filter(p =>
+            p.name.toLowerCase().includes(q) ||
+            (p.barcode && p.barcode.toLowerCase().includes(q)) ||
+            (p.qty && p.qty.toLowerCase().includes(q)) ||
+            (p.category && p.category.toLowerCase().includes(q))
+          );
+        }
+
+        if (items.length === 0) {
+          container.innerHTML = `
+            <div class="py-16 text-center">
+              <div class="w-16 h-16 mx-auto rounded-2xl bg-gray-100 flex items-center justify-center text-3xl mb-3">📦</div>
+              <p class="text-sm font-bold text-gray-800">No products found</p>
+              <p class="text-xs text-gray-500 mt-1">Tap the + button below to scan a barcode or add an item.</p>
+            </div>`;
+          return;
+        }
+
+        // Sort by expiry ascending
+        items.sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+
+        // Group by daysLeft
+        const groups = new Map();
+        items.forEach(p => {
+          const d = daysLeft(p.expiryDate);
+          const key = d < 0 ? 'EXPIRED' : d === 0 ? 'TODAY' : String(d);
+          if (!groups.has(key)) groups.set(key, { d, items: [] });
+          groups.get(key).items.push(p);
+        });
+
+        let html = '';
+        groups.forEach((group, key) => {
+          let label = '';
+          let dotClass = 'bg-emerald-500';
+          let textClass = 'text-gray-500';
+          if (key === 'EXPIRED') {
+            label = 'Expired';
+            dotClass = 'bg-red-600';
+            textClass = 'text-red-600 font-bold';
+          } else if (key === 'TODAY') {
+            label = 'Expires Today — Same-Day Alert';
+            dotClass = 'bg-red-500 pulse-dot';
+            textClass = 'text-red-600 font-bold';
+          } else if (group.d === 1) {
+            label = '1 day left';
+            dotClass = 'bg-amber-400';
+            textClass = 'text-amber-700 font-semibold';
+          } else if (group.d <= 7) {
+            label = `${group.d} days left`;
+            dotClass = 'bg-amber-400';
+            textClass = 'text-gray-600 font-medium';
+          } else {
+            label = `${group.d} days left`;
+            dotClass = 'bg-emerald-500';
+            textClass = 'text-gray-500 font-medium';
+          }
+
+          html += `
+            <section class="space-y-2">
+              <div class="flex items-center justify-between pt-1">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full ${dotClass}"></span>
+                  <span class="text-xs ${textClass}">${label}</span>
+                </div>
+                <span class="text-[11px] text-gray-400">${group.items.length} item${group.items.length > 1 ? 's' : ''}</span>
+              </div>
+              <div class="divide-y divide-gray-100 rounded-2xl border border-gray-100 bg-white overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+                ${group.items.map(p => renderProductRow(p)).join('')}
+              </div>
+            </section>`;
+        });
+
+        container.innerHTML = html;
+
+        // Bind row click, quick photo snap & quick dismiss
+        container.querySelectorAll('[data-edit-id]').forEach(el => {
+          el.addEventListener('click', (e) => {
+            if (e.target.closest('[data-quick-delete]') || e.target.closest('[data-snap-photo]')) return;
+            openEditProduct(el.dataset.editId);
+          });
+        });
+        container.querySelectorAll('[data-snap-photo]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            quickPhotoTargetId = btn.dataset.snapPhoto;
+            const inp = document.getElementById('quick-row-photo-input');
+            inp.value = '';
+            inp.click();
+          });
+        });
+        container.querySelectorAll('[data-quick-delete]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteProductById(btn.dataset.quickDelete);
+          });
+        });
+      }
+
+      function renderProductRow(p) {
+        const resolvedPhoto = getProductPhoto(p);
+        const thumbInner = resolvedPhoto
+          ? `<img src="${resolvedPhoto}" alt="${escapeHtml(p.name)}" class="w-16 h-16 rounded-xl object-cover bg-gray-100 border border-gray-200" />`
+          : `<div class="w-16 h-16 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-center text-2xl">${p.emoji || '📦'}</div>`;
+        const team = getActiveTeam();
+        const sameBatches = p.barcode ? team.products.filter(x => x.barcode === p.barcode) : [];
+        const batchBadge = sameBatches.length > 1
+          ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">${sameBatches.length} expiries</span>`
+          : '';
+
+        const thumb = `
+          <button type="button" data-snap-photo="${p.id}" class="relative shrink-0 group focus:outline-none" title="Tap to take/change product photo">
+            ${thumbInner}
+            <span class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-gray-900/80 text-white flex items-center justify-center shadow">
+              <i data-lucide="camera" class="w-3 h-3"></i>
+            </span>
+          </button>`;
+
+        return `
+          <div data-edit-id="${p.id}" class="p-3 flex items-center gap-3 hover:bg-gray-50 active:bg-gray-100 cursor-pointer transition">
+            ${thumb}
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs text-gray-500 font-medium">${formatDisplayDate(p.expiryDate)}</span>
+                <span class="text-[10px] font-medium px-2 py-0.5 rounded-md bg-gray-100 text-gray-500 truncate max-w-[110px]">${escapeHtml(p.category || 'Uncategorized')}</span>
+              </div>
+              <p class="text-sm font-semibold text-gray-900 truncate mt-0.5 flex items-center">${escapeHtml(p.name)}${batchBadge}</p>
+              <div class="flex items-center justify-between mt-1">
+                <span class="text-xs text-gray-500 font-medium">${escapeHtml(p.qty || '1pc')}${p.barcode ? ` · <span class="font-mono text-[10px] text-gray-400">${escapeHtml(p.barcode)}</span>` : ''}</span>
+                <button data-quick-delete="${p.id}" class="p-1 rounded-full text-gray-300 hover:text-red-500 hover:bg-red-50 transition" title="Mark used / Delete">
+                  <i data-lucide="x-circle" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderDrawer(team) {
+        document.getElementById('drawer-avatar').textContent = (state.userName || 'U')[0].toUpperCase();
+        document.getElementById('drawer-team-name').textContent = team.name;
+        document.getElementById('drawer-user-name').textContent = state.userName;
+        document.getElementById('drawer-member-count').textContent = `${team.members.length} members`;
+        document.getElementById('drawer-deleted-count').textContent = team.deleted.length;
+        document.getElementById('drawer-product-count').textContent = `${team.products.length} items`;
+
+        const alertCount = team.products.filter(p => daysLeft(p.expiryDate) <= 0).length;
+        document.getElementById('drawer-alert-count').textContent = alertCount;
+
+        const syncPill = document.getElementById('drawer-sync-pill');
+        if (state.settings.serverUrl) {
+          syncPill.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-sky-500/20 text-sky-300';
+          syncPill.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span> Server Connected';
+        } else {
+          syncPill.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300';
+          syncPill.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Offline Local';
+        }
+
+        const catContainer = document.getElementById('drawer-categories');
+        const allActive = state.activeCategory === 'ALL';
+        let catHtml = `
+          <button data-cat="ALL" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition ${allActive ? 'bg-white/10 text-white font-semibold' : 'text-gray-300 hover:bg-white/5'}">
+            <span>All Products (${team.products.length})</span>
+            ${allActive ? '<span class="w-2 h-2 rounded-full bg-emerald-400"></span>' : ''}
+          </button>`;
+
+        team.categories.forEach(cat => {
+          const count = team.products.filter(p => p.category === cat).length;
+          const isAct = state.activeCategory === cat;
+          catHtml += `
+            <button data-cat="${escapeHtml(cat)}" class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition ${isAct ? 'bg-white/10 text-white font-semibold' : 'text-gray-300 hover:bg-white/5'}">
+              <span class="truncate">- ${escapeHtml(cat)} (${count})</span>
+              ${isAct ? '<span class="w-2 h-2 rounded-full bg-emerald-400"></span>' : ''}
+            </button>`;
+        });
+
+        catContainer.innerHTML = catHtml;
+        catContainer.querySelectorAll('[data-cat]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.activeCategory = btn.dataset.cat;
+            closeDrawer();
+            renderAll();
+          });
+        });
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // ================= DRAWER =================
+      function openDrawer() {
+        document.getElementById('drawer-backdrop').classList.remove('hidden');
+        document.getElementById('side-drawer').classList.remove('-translate-x-full');
+      }
+      function closeDrawer() {
+        document.getElementById('drawer-backdrop').classList.add('hidden');
+        document.getElementById('side-drawer').classList.add('-translate-x-full');
+      }
+
+      // ================= BARCODE SCANNER & INTERNET LOOKUP =================
+      function openScanner() {
+        isHandlingScan = false;
+        document.getElementById('modal-scanner').classList.remove('hidden');
+        document.getElementById('quick-barcode-input').value = '';
+        document.getElementById('scanner-placeholder').classList.remove('hidden');
+        document.getElementById('scanner-status-text').textContent = 'Camera Ready';
+        lucide.createIcons();
+      }
+
+      async function stopCamera() {
+        if (html5QrScanner && isCameraRunning) {
+          try {
+            await html5QrScanner.stop();
+            html5QrScanner.clear();
+          } catch (e) {}
+          isCameraRunning = false;
+        }
+      }
+
+      async function closeScanner() {
+        await stopCamera();
+        document.getElementById('modal-scanner').classList.add('hidden');
+      }
+
+      async function startCamera() {
+        if (typeof Html5Qrcode === 'undefined') {
+          showToast('Scanner library unavailable. Use manual barcode.');
+          return;
+        }
+        const statusEl = document.getElementById('scanner-status-text');
+        statusEl.textContent = 'Starting camera...';
+        try {
+          html5QrScanner = new Html5Qrcode('qr-reader');
+          await html5QrScanner.start(
+            { facingMode: 'environment' },
+            { fps: 10, qrbox: { width: 240, height: 150 } },
+            (decodedText) => {
+              handleBarcodeScanned(decodedText);
+            },
+            () => {}
+          );
+          isCameraRunning = true;
+          document.getElementById('scanner-placeholder').classList.add('hidden');
+        } catch (err) {
+          statusEl.textContent = 'Camera permission blocked or unavailable';
+          showToast('Use manual barcode input or Quick Test buttons');
+        }
+      }
+
+      async function lookupBarcodeOnServer(barcode) {
+        const rawUrl = (state.settings && state.settings.serverUrl) ? state.settings.serverUrl.trim() : '';
+        const url = rawUrl.replace(/\/+$/, '');
+        if (!url || !url.startsWith('https://')) return null;
+        try {
+          const resp = await fetch(`${url}/api/barcode/${encodeURIComponent(barcode)}`);
+          if (!resp.ok) return null;
+          const data = await resp.json();
+          if (data && data.found && data.name) {
+            return {
+              source: 'server',
+              name: data.name,
+              category: data.category || 'Uncategorized',
+              photo: data.photo || '',
+              photoKey: data.photoKey || ('bc_' + barcode)
+            };
+          }
+        } catch (e) {}
+        return null;
+      }
+
+      async function remoteImageToDataUrl(imgUrl) {
+        if (!imgUrl || !imgUrl.startsWith('http')) return '';
+        try {
+          const resp = await fetch(imgUrl, { mode: 'cors' });
+          if (!resp.ok) return imgUrl;
+          const blob = await resp.blob();
+          const dataUrl = await compressImageFile(blob, 320, 0.75);
+          return dataUrl || imgUrl;
+        } catch (e) {
+          return imgUrl;
+        }
+      }
+
+      async function lookupBarcodeOnline(barcode) {
+        const endpoints = [
+          `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
+          `https://in.openfoodfacts.org/api/v0/product/${encodeURIComponent(barcode)}.json`,
+          `https://world.openbeautyfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
+          `https://world.openproductsfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`
+        ];
+        for (const ep of endpoints) {
+          try {
+            const resp = await fetch(ep);
+            if (!resp.ok) continue;
+            const data = await resp.json();
+            if (data && (data.status === 1 || data.status === '1') && data.product) {
+              const p = data.product;
+              const name = p.product_name || p.product_name_en || p.generic_name || p.abbreviated_product_name || '';
+              const brand = p.brands ? p.brands.split(',')[0].trim() : '';
+              const qtyLabel = p.quantity ? String(p.quantity).trim() : '';
+              let fullName = (brand && name && !name.toLowerCase().includes(brand.toLowerCase()))
+                ? `${brand} ${name}`
+                : (name || brand);
+              if (fullName && qtyLabel && !fullName.toLowerCase().includes(qtyLabel.toLowerCase())) {
+                fullName = `${fullName} ${qtyLabel}`;
+              }
+              if (fullName.trim()) {
+                const rawImg = p.image_front_small_url || p.image_front_url || p.image_url || p.image_thumb_url || '';
+                const localPhoto = rawImg ? await remoteImageToDataUrl(rawImg) : '';
+                return {
+                  source: 'internet',
+                  name: fullName.trim(),
+                  photo: localPhoto
+                };
+              }
+            }
+          } catch (e) {}
+        }
+        return null;
+      }
+
+      // 3-tier automatic lookup: Local Memory -> Render/Supabase Server -> Internet
+      async function lookupBarcodeSmart(barcode) {
+        const cleanCode = String(barcode || '').trim();
+        if (!cleanCode) return null;
+
+        // Tier 1: Local device memory
+        const cached = state.barcodeCache[cleanCode];
+        if (cached && cached.name) {
+          return {
+            source: 'local',
+            name: cached.name,
+            category: cached.category || 'Uncategorized',
+            photo: photoCache['bc_' + cleanCode] || cached.photo || '',
+            photoKey: cached.photoKey || ('bc_' + cleanCode)
+          };
+        }
+
+        // Tier 2: Your Render + Supabase Server (only hits internet if server doesn't have it!)
+        const fromServer = await lookupBarcodeOnServer(cleanCode);
+        if (fromServer && fromServer.name) {
+          if (fromServer.photo && fromServer.photo.startsWith('data:')) {
+            await savePhotoToDB('bc_' + cleanCode, fromServer.photo, true);
+          }
+          state.barcodeCache[cleanCode] = {
+            name: fromServer.name,
+            category: fromServer.category || 'Uncategorized',
+            photoKey: 'bc_' + cleanCode,
+            photo: fromServer.photo && fromServer.photo.startsWith('http') ? fromServer.photo : '',
+            emoji: '🛒'
+          };
+          saveState(false);
+          return fromServer;
+        }
+
+        // Tier 3: Automatic Internet Lookup (Open Food / Beauty / Products Facts)
+        const fromWeb = await lookupBarcodeOnline(cleanCode);
+        if (fromWeb && fromWeb.name) {
+          const pKey = fromWeb.photo ? ('bc_' + cleanCode) : '';
+          if (fromWeb.photo && fromWeb.photo.startsWith('data:')) {
+            await savePhotoToDB(pKey, fromWeb.photo, false);
+          }
+          state.barcodeCache[cleanCode] = {
+            name: fromWeb.name,
+            category: 'Uncategorized',
+            photoKey: pKey,
+            photo: (fromWeb.photo && fromWeb.photo.startsWith('http')) ? fromWeb.photo : '',
+            emoji: '🛒'
+          };
+          saveState(false);
+          return fromWeb;
+        }
+        return null;
+      }
+
+      function applyLookupResultToProductUI(cleanCode, res) {
+        const statusEl = document.getElementById('lookup-status');
+        const nameEl = document.getElementById('field-name');
+        const catEl = document.getElementById('field-category');
+        const currentBarcode = document.getElementById('field-barcode') ? document.getElementById('field-barcode').value.trim() : '';
+
+        if (res && res.name) {
+          if (draftProduct && draftProduct.barcode === cleanCode) {
+            if (!draftProduct.name) draftProduct.name = res.name;
+            if (res.photo && !draftProduct.photo) draftProduct.photo = res.photo;
+            if (res.category && draftProduct.category === 'Uncategorized') draftProduct.category = res.category;
+          }
+          if (currentBarcode === cleanCode) {
+            if (nameEl && !nameEl.value.trim()) nameEl.value = res.name;
+            if (res.photo && draftProduct && !draftProduct.photo) {
+              draftProduct.photo = res.photo;
+              updatePhotoPreview(res.photo, draftProduct.emoji);
+            } else if (res.photo) {
+              updatePhotoPreview(res.photo, (draftProduct && draftProduct.emoji) || '📦');
+            }
+            if (res.category && catEl && catEl.value === 'Uncategorized') {
+              const team = getActiveTeam();
+              if (!team.categories.includes(res.category)) {
+                team.categories.push(res.category);
+                catEl.innerHTML = team.categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+              }
+              catEl.value = res.category;
+            }
+            if (statusEl) {
+              statusEl.textContent = res.source === 'server'
+                ? '✓ Auto-filled from Your Server'
+                : res.source === 'local'
+                  ? '✓ Auto-filled from Device Memory'
+                  : (res.photo ? '✓ Name & Photo fetched from Internet' : '✓ Name fetched from Internet');
+            }
+          }
+        } else if (currentBarcode === cleanCode && statusEl) {
+          statusEl.textContent = 'Not found online — type name manually';
+        }
+      }
+
+      function startNewBatchFlow(cleanCode, baseProduct = null) {
+        const cached = cleanCode ? state.barcodeCache[cleanCode] : null;
+        const existingPhoto = baseProduct
+          ? getProductPhoto(baseProduct)
+          : (cleanCode && photoCache['bc_' + cleanCode] ? photoCache['bc_' + cleanCode] : (cached && cached.photo ? cached.photo : ''));
+        const existingPhotoKey = baseProduct
+          ? (baseProduct.photoKey || (cleanCode ? 'bc_' + cleanCode : ''))
+          : (cleanCode && photoCache['bc_' + cleanCode] ? 'bc_' + cleanCode : '');
+
+        draftProduct = {
+          id: null,
+          barcode: cleanCode,
+          name: baseProduct ? baseProduct.name : (cached ? cached.name : ''),
+          expiryDate: addDaysISO(7),
+          category: baseProduct ? baseProduct.category : ((cached && cached.category) ? cached.category : 'Uncategorized'),
+          qty: '1pc',
+          note: '',
+          photo: existingPhoto,
+          photoKey: existingPhotoKey,
+          emoji: baseProduct ? (baseProduct.emoji || '📦') : ((cached && cached.emoji) ? cached.emoji : '📦'),
+          createdAt: addDaysISO(0),
+          addedBy: state.userName
+        };
+
+        // Start automatic Server -> Internet lookup immediately in background while user picks expiry date!
+        let lookupPromise = null;
+        let lookupDone = false;
+        let lookupResult = null;
+        if (cleanCode && !baseProduct && !cached) {
+          lookupPromise = lookupBarcodeSmart(cleanCode).then((res) => {
+            lookupDone = true;
+            lookupResult = res;
+            // If Add Product modal is already open, fill immediately!
+            if (!document.getElementById('modal-product').classList.contains('hidden')) {
+              applyLookupResultToProductUI(cleanCode, res);
+            } else if (res && res.name && draftProduct && draftProduct.barcode === cleanCode) {
+              draftProduct.name = res.name;
+              if (res.photo && !draftProduct.photo) draftProduct.photo = res.photo;
+              if (res.category) draftProduct.category = res.category;
+            }
+            return res;
+          });
+        }
+
+        openDatePicker(draftProduct.expiryDate, (selectedISO) => {
+          draftProduct.expiryDate = selectedISO;
+          const stillFetching = !!lookupPromise && !lookupDone;
+          openProductModalFromDraft(draftProduct, stillFetching);
+          if (lookupDone && lookupResult) {
+            applyLookupResultToProductUI(cleanCode, lookupResult);
+          } else if (lookupDone && !lookupResult && lookupPromise) {
+            applyLookupResultToProductUI(cleanCode, null);
+          }
+        });
+      }
+
+      function openExistingBarcodeDialog(cleanCode, matches) {
+        const primary = matches[0];
+        const photo = getProductPhoto(primary);
+        const thumbHtml = photo
+          ? `<img src="${photo}" alt="${escapeHtml(primary.name)}" class="w-16 h-16 rounded-xl object-cover border border-gray-200 shrink-0" />`
+          : `<div class="w-16 h-16 rounded-xl bg-gray-100 flex items-center justify-center text-3xl shrink-0">${primary.emoji || '📦'}</div>`;
+
+        const sorted = [...matches].sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+        const batchesHtml = sorted.map(m => {
+          const d = daysLeft(m.expiryDate);
+          const color = d <= 0 ? 'text-red-600 bg-red-50 border-red-200' : d <= 7 ? 'text-amber-700 bg-amber-50 border-amber-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200';
+          return `
+            <button type="button" data-open-existing-id="${m.id}" class="w-full flex items-center justify-between p-3 rounded-xl border ${color} active:scale-[0.98] transition text-left">
+              <div>
+                <p class="text-xs font-bold">${formatDisplayDate(m.expiryDate)}</p>
+                <p class="text-[11px] opacity-80">${escapeHtml(m.qty || '1pc')}</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg bg-white/80 text-xs font-bold shadow-sm">Edit →</span>
+            </button>`;
+        }).join('');
+
+        const bodyHtml = `
+          <div class="flex items-center gap-3 pb-3 border-b border-gray-100">
+            ${thumbHtml}
+            <div class="min-w-0">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-sky-600">Already in Stock</span>
+              <p class="text-sm font-bold text-gray-900 truncate">${escapeHtml(primary.name)}</p>
+              <p class="text-xs font-mono text-gray-500">${escapeHtml(cleanCode)}</p>
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-gray-500">Existing Expiry Batches (${sorted.length})</p>
+            ${batchesHtml}
+          </div>
+          <div class="pt-2 space-y-2">
+            <button type="button" id="btn-add-another-expiry" class="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition">
+              <i data-lucide="calendar-plus" class="w-4 h-4"></i> + Add Another Expiry Date (Same Product)
+            </button>
+          </div>`;
+
+        openGenericModal('Same Product Scanned!', bodyHtml);
+
+        const addAnotherBtn = document.getElementById('btn-add-another-expiry');
+        if (addAnotherBtn) {
+          addAnotherBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            closeGenericModal();
+            setTimeout(() => startNewBatchFlow(cleanCode, primary), 30);
+          });
+        }
+        document.querySelectorAll('[data-open-existing-id]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const targetId = btn.getAttribute('data-open-existing-id');
+            closeGenericModal();
+            setTimeout(() => openEditProduct(targetId), 30);
+          });
+        });
+      }
+
+      async function handleBarcodeScanned(barcode) {
+        if (isHandlingScan) return;
+        isHandlingScan = true;
+        try {
+          const cleanCode = String(barcode || '').trim();
+          playBeep('scan');
+          await closeScanner();
+
+          if (cleanCode) {
+            const team = getActiveTeam();
+            const matches = team.products.filter(p => String(p.barcode || '').trim() === cleanCode);
+            if (matches.length > 0) {
+              openExistingBarcodeDialog(cleanCode, matches);
+              return;
+            }
+          }
+          startNewBatchFlow(cleanCode, null);
+        } finally {
+          setTimeout(() => { isHandlingScan = false; }, 600);
+        }
+      }
+
+      // ================= DATE PICKER (SPINNER + CALENDAR) =================
+      function openDatePicker(initialISO, onConfirm) {
+        pickerCallback = onConfirm;
+        const [y, m, d] = initialISO.split('-').map(Number);
+        pickerDate = { year: y, month: m - 1, day: d };
+
+        const modal = document.getElementById('modal-date-picker');
+        modal.classList.remove('hidden');
+
+        setPickerViewMode(state.settings.dateMethod || 'spinner');
+        buildSpinnerColumns();
+        document.getElementById('native-date-input').value = initialISO;
+      }
+
+      function setPickerViewMode(mode) {
+        const spinView = document.getElementById('date-spinner-view');
+        const calView = document.getElementById('date-calendar-view');
+        const toggleBtn = document.getElementById('btn-toggle-picker-mode');
+        if (mode === 'calendar') {
+          spinView.classList.add('hidden');
+          calView.classList.remove('hidden');
+          toggleBtn.textContent = 'Spinner';
+        } else {
+          spinView.classList.remove('hidden');
+          calView.classList.add('hidden');
+          toggleBtn.textContent = 'Calendar';
+        }
+      }
+
+      function buildSpinnerColumns() {
+        const curYear = new Date().getFullYear();
+        const years = [];
+        for (let y = curYear - 1; y <= curYear + 10; y++) years.push(y);
+
+        renderSpinnerCol('spin-month', MONTHS.map((label, idx) => ({ val: idx, label })), pickerDate.month, (val) => {
+          pickerDate.month = val;
+          rebuildDaysCol();
+        });
+        rebuildDaysCol();
+        renderSpinnerCol('spin-year', years.map(y => ({ val: y, label: String(y) })), pickerDate.year, (val) => {
+          pickerDate.year = val;
+          rebuildDaysCol();
+        });
+      }
+
+      function rebuildDaysCol() {
+        const maxDays = new Date(pickerDate.year, pickerDate.month + 1, 0).getDate();
+        if (pickerDate.day > maxDays) pickerDate.day = maxDays;
+        const days = [];
+        for (let d = 1; d <= maxDays; d++) days.push({ val: d, label: String(d).padStart(2, '0') });
+        renderSpinnerCol('spin-day', days, pickerDate.day, (val) => {
+          pickerDate.day = val;
+        });
+      }
+
+      function renderSpinnerCol(elId, items, selectedVal, onChange) {
+        const col = document.getElementById(elId);
+        col.innerHTML = `
+          <div class="spinner-item opacity-0 pointer-events-none"></div>
+          ${items.map(it => `<div class="spinner-item ${it.val === selectedVal ? 'active' : ''}" data-val="${it.val}">${it.label}</div>`).join('')}
+          <div class="spinner-item opacity-0 pointer-events-none"></div>`;
+
+        const idx = Math.max(0, items.findIndex(it => it.val === selectedVal));
+        col.scrollTop = idx * 52;
+
+        // Click to select
+        col.querySelectorAll('[data-val]').forEach((itemEl, i) => {
+          itemEl.addEventListener('click', () => {
+            col.scrollTo({ top: i * 52, behavior: 'smooth' });
+            updateSpinnerActive(col, i, items, onChange);
+          });
+        });
+
+        let scrollTimeout;
+        col.onscroll = () => {
+          clearTimeout(scrollTimeout);
+          scrollTimeout = setTimeout(() => {
+            const snappedIdx = Math.min(items.length - 1, Math.max(0, Math.round(col.scrollTop / 52)));
+            updateSpinnerActive(col, snappedIdx, items, onChange);
+          }, 70);
+        };
+      }
+
+      function updateSpinnerActive(col, idx, items, onChange) {
+        const all = col.querySelectorAll('[data-val]');
+        all.forEach((el, i) => el.classList.toggle('active', i === idx));
+        if (items[idx]) onChange(items[idx].val);
+      }
+
+      // ================= ADD / EDIT PRODUCT MODAL =================
+      function openProductModalFromDraft(prod, isFetchingOnline = false) {
+        editingProductId = prod.id;
+        draftProduct = { ...prod };
+        const team = getActiveTeam();
+
+        document.getElementById('product-modal-title').textContent = prod.id ? 'Edit Product' : 'Add Product';
+        document.getElementById('product-created-date').textContent = prod.createdAt ? formatDisplayDate(prod.createdAt) : 'Today';
+        document.getElementById('lookup-status').textContent = isFetchingOnline ? 'Fetching name from internet...' : (prod.barcode && state.barcodeCache[prod.barcode] ? '✓ Auto-filled from memory' : '');
+
+        document.getElementById('field-barcode').value = prod.barcode || '';
+        document.getElementById('field-name').value = prod.name || '';
+        document.getElementById('field-qty').value = prod.qty || '1pc';
+        document.getElementById('field-note').value = prod.note || '';
+
+        // Populate categories
+        const catSelect = document.getElementById('field-category');
+        catSelect.innerHTML = team.categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        catSelect.value = team.categories.includes(prod.category) ? prod.category : 'Uncategorized';
+
+        updateExpiryFieldUI(prod.expiryDate);
+        const resolved = getProductPhoto(prod);
+        draftProduct.photo = resolved;
+        updatePhotoPreview(resolved, prod.emoji || '📦');
+
+        const delBtn = document.getElementById('btn-product-delete');
+        delBtn.classList.toggle('hidden', !prod.id);
+        const addBatchWrap = document.getElementById('edit-add-batch-wrap');
+        if (addBatchWrap) addBatchWrap.classList.toggle('hidden', !prod.id);
+
+        document.getElementById('modal-product').classList.remove('hidden');
+        lucide.createIcons();
+      }
+
+      function openEditProduct(id) {
+        const team = getActiveTeam();
+        const prod = team.products.find(p => p.id === id);
+        if (!prod) return;
+        openProductModalFromDraft(prod, false);
+      }
+
+      function updateExpiryFieldUI(isoDate) {
+        draftProduct.expiryDate = isoDate;
+        document.getElementById('field-expiry-display').textContent = formatDisplayDate(isoDate);
+        const d = daysLeft(isoDate);
+        const badge = document.getElementById('field-expiry-badge');
+        if (d < 0) {
+          badge.textContent = `Expired (${Math.abs(d)}d ago)`;
+          badge.className = 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-red-100 text-red-700';
+        } else if (d === 0) {
+          badge.textContent = 'Expires TODAY!';
+          badge.className = 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-red-500 text-white';
+        } else if (d <= 7) {
+          badge.textContent = `${d} day${d > 1 ? 's' : ''} left`;
+          badge.className = 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800';
+        } else {
+          badge.textContent = `${d} days left`;
+          badge.className = 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+        }
+      }
+
+      function updatePhotoPreview(photoData, emoji) {
+        const el = document.getElementById('product-photo-preview');
+        if (photoData) {
+          el.innerHTML = `<img src="${photoData}" alt="Product" class="w-full h-full object-cover" />`;
+        } else {
+          el.textContent = emoji || '📦';
+        }
+      }
+
+      async function saveCurrentProduct() {
+        const name = document.getElementById('field-name').value.trim();
+        if (!name) {
+          showToast('Please enter a product name');
+          document.getElementById('field-name').focus();
+          return;
+        }
+        const barcode = document.getElementById('field-barcode').value.trim();
+        const category = document.getElementById('field-category').value || 'Uncategorized';
+        const qty = document.getElementById('field-qty').value.trim() || '1pc';
+        const note = document.getElementById('field-note').value.trim();
+
+        const team = getActiveTeam();
+        const targetId = editingProductId || uid();
+        let photoKey = draftProduct.photoKey || '';
+
+        if (draftProduct.photo && draftProduct.photo.startsWith('data:')) {
+          photoKey = barcode ? ('bc_' + barcode) : ('prod_' + targetId);
+          await savePhotoToDB(photoKey, draftProduct.photo);
+        }
+
+        if (editingProductId) {
+          const idx = team.products.findIndex(p => p.id === editingProductId);
+          if (idx !== -1) {
+            team.products[idx] = {
+              ...team.products[idx],
+              barcode,
+              name,
+              expiryDate: draftProduct.expiryDate,
+              category,
+              qty,
+              note,
+              photoKey,
+              photo: (draftProduct.photo && draftProduct.photo.startsWith('http')) ? draftProduct.photo : ''
+            };
+          }
+          showToast('Product updated!');
+        } else {
+          team.products.push({
+            id: targetId,
+            barcode,
+            name,
+            expiryDate: draftProduct.expiryDate,
+            category,
+            qty,
+            note,
+            photoKey,
+            photo: (draftProduct.photo && draftProduct.photo.startsWith('http')) ? draftProduct.photo : '',
+            emoji: draftProduct.emoji || '📦',
+            createdAt: addDaysISO(0),
+            addedBy: state.userName
+          });
+          showToast('Product & photo saved!');
+        }
+
+        // Remember barcode + photoKey in local catalog for instant offline reuse
+        if (barcode) {
+          state.barcodeCache[barcode] = {
+            name,
+            category,
+            photoKey,
+            photo: (draftProduct.photo && draftProduct.photo.startsWith('http')) ? draftProduct.photo : '',
+            emoji: draftProduct.emoji || '📦'
+          };
+        }
+
+        saveState();
+        document.getElementById('modal-product').classList.add('hidden');
+        renderAll();
+        checkSameDayAlerts(true);
+      }
+
+      function deleteProductById(id) {
+        const team = getActiveTeam();
+        const idx = team.products.findIndex(p => p.id === id);
+        if (idx === -1) return;
+        const [removed] = team.products.splice(idx, 1);
+        const nowIso = new Date().toISOString();
+        if (!team.deletedIds || typeof team.deletedIds !== 'object') team.deletedIds = {};
+        if (!team.restoredIds || typeof team.restoredIds !== 'object') team.restoredIds = {};
+        team.deletedIds[id] = nowIso;
+        // Keep barcode & photo safely in barcodeCache + IndexedDB forever; only remove from active expiry list!
+        if (removed.barcode) {
+          state.barcodeCache[removed.barcode] = {
+            ...(state.barcodeCache[removed.barcode] || {}),
+            name: removed.name,
+            category: removed.category || 'Uncategorized',
+            photoKey: removed.photoKey || ('bc_' + removed.barcode),
+            emoji: removed.emoji || '📦'
+          };
+        }
+        team.deleted.unshift({ ...removed, deletedAt: nowIso });
+        if (team.deleted.length > 30) team.deleted.pop();
+        saveState(false);
+        scheduleAutoSync(true);
+        showToast(`Removed "${removed.name}" (barcode & photo kept in DB)`);
+        renderAll();
+      }
+
+      // ================= GROUP / MEMBERS MODAL =================
+      function openMembersModal() {
+        const team = getActiveTeam();
+        document.getElementById('members-count-badge').textContent = `${team.members.length} members`;
+        document.getElementById('import-code-input').value = '';
+        renderMembersList(team);
+        document.getElementById('modal-members').classList.remove('hidden');
+        lucide.createIcons();
+      }
+
+      function renderMembersList(team) {
+        const list = document.getElementById('members-list');
+        list.innerHTML = team.members.map(m => `
+          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-full bg-sky-100 text-sky-700 font-bold text-sm flex items-center justify-center">${escapeHtml(m.name[0].toUpperCase())}</div>
+              <div>
+                <p class="text-sm font-semibold text-gray-900">${escapeHtml(m.name)}</p>
+                <p class="text-[11px] text-gray-500">${escapeHtml(m.role)}</p>
+              </div>
+            </div>
+            ${m.role !== 'Admin' ? `<button data-remove-member="${m.id}" class="text-xs text-red-500 hover:text-red-700 font-semibold px-2 py-1">Remove</button>` : '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">Admin</span>'}
+          </div>`).join('');
+
+        list.querySelectorAll('[data-remove-member]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            team.members = team.members.filter(m => m.id !== btn.dataset.removeMember);
+            saveState();
+            renderMembersList(team);
+            renderAll();
+            showToast('Member removed');
+          });
+        });
+      }
+
+      // ================= SAME-DAY ALERTS & ICS CALENDAR =================
+      function openAlertsModal() {
+        const team = getActiveTeam();
+        const todayItems = team.products.filter(p => daysLeft(p.expiryDate) <= 0);
+        const soonItems = team.products.filter(p => { const d = daysLeft(p.expiryDate); return d > 0 && d <= 3; });
+
+        const todayEl = document.getElementById('alerts-today-list');
+        if (todayItems.length === 0) {
+          todayEl.innerHTML = `<p class="text-xs text-gray-500 p-3 rounded-xl bg-gray-50">No items expiring today or expired. All clear!</p>`;
+        } else {
+          todayEl.innerHTML = todayItems.map(p => {
+            const d = daysLeft(p.expiryDate);
+            const tag = d === 0 ? 'EXPIRES TODAY' : `EXPIRED ${Math.abs(d)}d AGO`;
+            return `
+              <div class="p-3 rounded-xl border border-red-200 bg-red-50/70 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <span class="text-[10px] font-extrabold text-red-600 uppercase">${tag}</span>
+                  <p class="text-sm font-bold text-gray-900 truncate">${escapeHtml(p.name)}</p>
+                  <p class="text-xs text-gray-600">${escapeHtml(p.qty)} · ${formatDisplayDate(p.expiryDate)}</p>
+                </div>
+                <button data-alert-done="${p.id}" class="shrink-0 px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-700 text-xs font-bold hover:bg-red-100">Done</button>
+              </div>`;
+          }).join('');
+        }
+
+        const soonEl = document.getElementById('alerts-soon-list');
+        if (soonItems.length === 0) {
+          soonEl.innerHTML = `<p class="text-xs text-gray-500 p-3 rounded-xl bg-gray-50">Nothing expiring in the next 1–3 days.</p>`;
+        } else {
+          soonEl.innerHTML = soonItems.map(p => `
+            <div class="p-3 rounded-xl border border-amber-200 bg-amber-50/60 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <span class="text-[10px] font-bold text-amber-700">${daysLeft(p.expiryDate)} day(s) left</span>
+                <p class="text-sm font-semibold text-gray-900 truncate">${escapeHtml(p.name)}</p>
+                <p class="text-xs text-gray-500">${escapeHtml(p.qty)} · ${formatDisplayDate(p.expiryDate)}</p>
+              </div>
+            </div>`).join('');
+        }
+
+        todayEl.querySelectorAll('[data-alert-done]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            deleteProductById(btn.dataset.alertDone);
+            openAlertsModal();
+          });
+        });
+
+        updateNotifStatusText();
+        document.getElementById('modal-alerts').classList.remove('hidden');
+        lucide.createIcons();
+      }
+
+      function updateNotifStatusText() {
+        const el = document.getElementById('notif-permission-status');
+        if (typeof Notification === 'undefined') {
+          el.textContent = 'Browser notifications unavailable here — in-app + calendar (.ics) alerts active.';
+        } else if (Notification.permission === 'granted') {
+          el.textContent = `✓ Browser notifications enabled (Times: ${state.settings.notifTimes})`;
+        } else if (Notification.permission === 'denied') {
+          el.textContent = 'Notifications blocked in browser settings — use in-app & .ics calendar alerts.';
+        } else {
+          el.textContent = 'Tap "Enable Browser Alerts" for same-day expiry notifications.';
+        }
+      }
+
+      function fireBrowserNotification(title, body) {
+        playBeep('alert');
+        showToast(`${title}: ${body}`);
+        try {
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification(title, { body });
+          }
+        } catch (e) {}
+      }
+
+      function checkSameDayAlerts(force = false) {
+        const team = getActiveTeam();
+        const dueToday = team.products.filter(p => daysLeft(p.expiryDate) === 0);
+        if (dueToday.length === 0) return;
+
+        const unseen = dueToday.filter(p => !alertedTodayIds.has(p.id));
+        if (force && unseen.length > 0) {
+          unseen.forEach(p => alertedTodayIds.add(p.id));
+          fireBrowserNotification('Same-Day Expiry Alert!', `${unseen.map(p => p.name).join(', ')} expires TODAY.`);
+        }
+      }
+
+      function downloadCalendarICS() {
+        const team = getActiveTeam();
+        if (team.products.length === 0) {
+          showToast('No products to export');
+          return;
+        }
+        const lines = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//BeepTrack//Expiry Alerts//EN'
+        ];
+        team.products.forEach(p => {
+          const dt = p.expiryDate.replace(/-/g, '');
+          lines.push(
+            'BEGIN:VEVENT',
+            `UID:${p.id}@beeptrack`,
+            `DTSTART;VALUE=DATE:${dt}`,
+            `SUMMARY:Expiry Alert: ${p.name} (${p.qty})`,
+            `DESCRIPTION:Product ${p.name} (${p.qty}) expires today! Category: ${p.category}`,
+            'BEGIN:VALARM',
+            'TRIGGER:PT9H',
+            'ACTION:DISPLAY',
+            `DESCRIPTION:${p.name} expires TODAY!`,
+            'END:VALARM',
+            'END:VEVENT'
+          );
+        });
+        lines.push('END:VCALENDAR');
+        const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${team.name.replace(/\s+/g, '_')}_expiry_alerts.ics`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Calendar alerts (.ics) downloaded!');
+      }
+
+      // ================= SETTINGS & OPTIONAL SERVER SYNC =================
+      function openSettingsModal() {
+        const team = getActiveTeam();
+        document.getElementById('set-username').value = state.userName;
+        document.getElementById('set-notif-times').value = state.settings.notifTimes;
+        document.getElementById('set-date-method').value = state.settings.dateMethod;
+        document.getElementById('set-sound').checked = !!state.settings.sound;
+        document.getElementById('set-teamname').value = team.name;
+        document.getElementById('set-server-url').value = state.settings.serverUrl || '';
+        document.getElementById('set-sb-url').value = state.settings.supabaseUrl || '';
+        document.getElementById('set-sb-anon').value = state.settings.supabaseAnonKey || '';
+        document.getElementById('barcode-cache-count').textContent = `${Object.keys(state.barcodeCache).length} barcodes · ${Object.keys(photoCache).length} offline photos`;
+
+        const badge = document.getElementById('server-sync-badge');
+        badge.textContent = state.settings.serverUrl ? 'URL Configured' : 'Offline Mode';
+        badge.className = state.settings.serverUrl
+          ? 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700'
+          : 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-gray-200 text-gray-700';
+
+        const accEl = document.getElementById('set-logged-account');
+        if (accEl) {
+          accEl.textContent = state.authUser
+            ? `${state.authUser.displayName} (@${state.authUser.username}) · Code: ${getActiveTeam().inviteCode}`
+            : `Offline Guest · Code: ${getActiveTeam().inviteCode}`;
+        }
+        document.getElementById('modal-settings').classList.remove('hidden');
+      }
+
+      let autoSyncTimer = null;
+      let isSyncingNow = false;
+
+      function scheduleAutoSync(immediate = false) {
+        if (!navigator.onLine) return;
+        const url = (state.settings && state.settings.serverUrl) ? state.settings.serverUrl.trim() : '';
+        if (!url || !url.startsWith('https://')) return;
+        clearTimeout(autoSyncTimer);
+        autoSyncTimer = setTimeout(() => {
+          syncWithServer(true);
+        }, immediate ? 250 : 1200);
+      }
+
+      async function syncWithServer(silent = false) {
+        if (isSyncingNow) return;
+        const inputEl = document.getElementById('set-server-url');
+        const rawUrl = (inputEl && inputEl.value.trim()) ? inputEl.value.trim() : (state.settings.serverUrl || 'https://expiry-3pyr.onrender.com');
+        const url = rawUrl.replace(/\/+$/, '');
+        if (!url) {
+          if (!silent) showToast('Running in 100% Offline Mode (no server URL set)');
+          return;
+        }
+        if (!url.startsWith('https://')) {
+          if (!silent) showToast('Please enter a valid https:// Render server URL');
+          return;
+        }
+        isSyncingNow = true;
+        const syncIcon = document.getElementById('top-sync-icon');
+        if (syncIcon) syncIcon.classList.add('animate-spin');
+        const team = getActiveTeam();
+        try {
+          if (!silent) showToast('Syncing with server...');
+          if (!Array.isArray(state.syncedPhotoKeys)) state.syncedPhotoKeys = [];
+          const syncedSet = new Set(state.syncedPhotoKeys);
+          const havePhotoKeys = Object.keys(photoCache);
+          // Upload ONLY new/changed photos not yet on server (saves server load & mobile data!)
+          const photosToUpload = {};
+          havePhotoKeys.forEach(k => {
+            if (!syncedSet.has(k) && photoCache[k]) {
+              photosToUpload[k] = photoCache[k];
+            }
+          });
+
+          const resp = await fetch(`${url}/api/teams/${encodeURIComponent(team.inviteCode)}/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              team,
+              photos: photosToUpload,
+              havePhotoKeys,
+              barcodeCache: state.barcodeCache
+            })
+          });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          // Mark uploaded photos as synced
+          Object.keys(photosToUpload).forEach(k => {
+            if (!state.syncedPhotoKeys.includes(k)) state.syncedPhotoKeys.push(k);
+          });
+          // Save ONLY newly downloaded photos permanently to this device's IndexedDB
+          let downloadedCount = 0;
+          if (data && data.photos && typeof data.photos === 'object') {
+            for (const [k, v] of Object.entries(data.photos)) {
+              if (v && !photoCache[k]) {
+                await savePhotoToDB(k, v, true);
+                downloadedCount++;
+              }
+            }
+          }
+          // If server restarted (Render free tier) and is missing any of our local photos, upload them cleanly
+          if (data && Array.isArray(data.requestPhotoKeys) && data.requestPhotoKeys.length > 0) {
+            const restorePhotos = {};
+            data.requestPhotoKeys.forEach(k => { if (photoCache[k]) restorePhotos[k] = photoCache[k]; });
+            if (Object.keys(restorePhotos).length > 0) {
+              fetch(`${url}/api/teams/${encodeURIComponent(team.inviteCode)}/sync`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ team, photos: restorePhotos, havePhotoKeys: Object.keys(photoCache), barcodeCache: state.barcodeCache })
+              }).catch(() => {});
+            }
+          }
+          if (data && data.barcodeCache && typeof data.barcodeCache === 'object') {
+            state.barcodeCache = { ...data.barcodeCache, ...state.barcodeCache };
+          }
+          if (data && data.team && Array.isArray(data.team.products)) {
+            team.products = data.team.products;
+            team.members = data.team.members || team.members;
+            if (Array.isArray(data.team.deleted)) team.deleted = data.team.deleted;
+            if (data.team.deletedIds && typeof data.team.deletedIds === 'object') team.deletedIds = data.team.deletedIds;
+            if (data.team.restoredIds && typeof data.team.restoredIds === 'object') team.restoredIds = data.team.restoredIds;
+            if (Array.isArray(data.team.categories)) team.categories = data.team.categories;
+            saveState(false);
+            renderAll();
+          }
+          if (!silent) showToast('✓ Synced with Render server!');
+        } catch (err) {
+          if (!silent) showToast('Server sleeping or offline — saved locally');
+        } finally {
+          isSyncingNow = false;
+          const iconAfter = document.getElementById('top-sync-icon');
+          if (iconAfter) iconAfter.classList.remove('animate-spin');
+        }
+      }
+
+      // ================= GENERIC MODAL HELPERS (Teams / Deleted / New Category) =================
+      function openGenericModal(title, bodyHtml) {
+        document.getElementById('generic-title').textContent = title;
+        document.getElementById('generic-body').innerHTML = bodyHtml;
+        document.getElementById('modal-generic').classList.remove('hidden');
+        lucide.createIcons();
+      }
+      function closeGenericModal() {
+        document.getElementById('modal-generic').classList.add('hidden');
+      }
+
+      function openTeamSwitcher() {
+        const html = `
+          <div class="space-y-2">
+            ${state.teams.map(t => `
+              <button data-switch-team="${t.id}" class="w-full flex items-center justify-between p-3 rounded-xl border ${t.id === state.activeTeamId ? 'border-sky-500 bg-sky-50' : 'border-gray-200 hover:bg-gray-50'}">
+                <div class="text-left">
+                  <p class="text-sm font-bold text-gray-900">${escapeHtml(t.name)}</p>
+                  <p class="text-[11px] text-gray-500">${t.products.length} items · ${t.members.length} members</p>
+                </div>
+                ${t.id === state.activeTeamId ? '<span class="text-xs font-bold text-sky-600">Active</span>' : ''}
+              </button>`).join('')}
+          </div>
+          <div class="pt-2 border-t border-gray-100 flex gap-2">
+            <input id="new-team-input" type="text" placeholder="New group name..." class="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-sky-500" />
+            <button id="btn-confirm-new-team" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold">Create</button>
+          </div>`;
+        openGenericModal('Switch or Create Team', html);
+
+        document.querySelectorAll('[data-switch-team]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.activeTeamId = btn.dataset.switchTeam;
+            state.activeCategory = 'ALL';
+            saveState();
+            closeGenericModal();
+            closeDrawer();
+            renderAll();
+            showToast('Switched team');
+          });
+        });
+
+        document.getElementById('btn-confirm-new-team').addEventListener('click', () => {
+          const name = document.getElementById('new-team-input').value.trim();
+          if (!name) return;
+          const newTeam = {
+            id: uid(),
+            name,
+            inviteCode: name.slice(0, 2).toUpperCase() + '-' + Math.floor(1000 + Math.random() * 9000),
+            members: [{ id: uid(), name: state.userName, role: 'Admin' }],
+            categories: ['Uncategorized', 'Dairy', 'Snacks', 'Beverages'],
+            products: [],
+            deleted: []
+          };
+          state.teams.push(newTeam);
+          state.activeTeamId = newTeam.id;
+          state.activeCategory = 'ALL';
+          saveState();
+          closeGenericModal();
+          closeDrawer();
+          renderAll();
+          showToast(`Created team "${name}"`);
+        });
+      }
+
+      function openRecentlyDeleted() {
+        const team = getActiveTeam();
+        const html = team.deleted.length === 0
+          ? `<p class="text-xs text-gray-500 text-center py-6">No recently deleted products.</p>`
+          : team.deleted.map(p => `
+            <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100 gap-2">
+              <div class="min-w-0">
+                <p class="text-sm font-semibold text-gray-900 truncate">${escapeHtml(p.name)}</p>
+                <p class="text-[11px] text-gray-500">${formatDisplayDate(p.expiryDate)} · ${escapeHtml(p.qty)}</p>
+              </div>
+              <button data-restore-id="${p.id}" class="shrink-0 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold hover:bg-sky-700">Restore</button>
+            </div>`).join('');
+
+        openGenericModal('Recently Deleted', html);
+        document.querySelectorAll('[data-restore-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const idx = team.deleted.findIndex(p => p.id === btn.dataset.restoreId);
+            if (idx !== -1) {
+              const [item] = team.deleted.splice(idx, 1);
+              delete item.deletedAt;
+              if (!team.restoredIds || typeof team.restoredIds !== 'object') team.restoredIds = {};
+              team.restoredIds[item.id] = new Date().toISOString();
+              team.products.push(item);
+              saveState(false);
+              scheduleAutoSync(true);
+              renderAll();
+              openRecentlyDeleted();
+              showToast('Product restored!');
+            }
+          });
+        });
+      }
+
+      // ================= EXCEL (.XLSX / .CSV) IMPORT & EXPORT =================
+      function exportProductsToExcel() {
+        const team = getActiveTeam();
+        if (team.products.length === 0) {
+          showToast('No products to export');
+          return;
+        }
+        const sorted = [...team.products].sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+        const rows = sorted.map(p => ({
+          'Barcode': p.barcode || '',
+          'Product Name': p.name || '',
+          'Expiry Date': p.expiryDate || '',
+          'Days Left': daysLeft(p.expiryDate),
+          'Quantity': p.qty || '1pc',
+          'Category': p.category || 'Uncategorized',
+          'Note': p.note || '',
+          'Added By': p.addedBy || ''
+        }));
+
+        const safeTeam = team.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
+        if (typeof XLSX !== 'undefined') {
+          const ws = XLSX.utils.json_to_sheet(rows);
+          ws['!cols'] = [
+            { wch: 18 }, { wch: 32 }, { wch: 14 }, { wch: 11 },
+            { wch: 10 }, { wch: 18 }, { wch: 24 }, { wch: 12 }
+          ];
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, 'Expiry List');
+          XLSX.writeFile(wb, `${safeTeam}_expiry_list.xlsx`);
+          showToast(`Exported ${rows.length} items to Excel (.xlsx)!`);
+        } else {
+          // Offline fallback: CSV
+          const headers = Object.keys(rows[0]);
+          const csvLines = [headers.join(',')].concat(
+            rows.map(r => headers.map(h => `"${String(r[h]).replace(/"/g, '""')}"`).join(','))
+          );
+          const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${safeTeam}_expiry_list.csv`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          showToast(`Exported ${rows.length} items to CSV!`);
+        }
+      }
+
+      function downloadExcelTemplate() {
+        const sampleRows = [
+          { 'Barcode': '8901058851427', 'Product Name': 'Maggi 2-Minute Noodles', 'Expiry Date': addDaysISO(30), 'Quantity': '5pc', 'Category': 'Snacks', 'Note': 'Shelf B1' },
+          { 'Barcode': '0690225308380', 'Product Name': 'India Gate Biryani Masala', 'Expiry Date': addDaysISO(15), 'Quantity': '2pc', 'Category': 'Spices & Masala', 'Note': '' }
+        ];
+        if (typeof XLSX !== 'undefined') {
+          const ws = XLSX.utils.json_to_sheet(sampleRows);
+          ws['!cols'] = [{ wch: 18 }, { wch: 28 }, { wch: 14 }, { wch: 10 }, { wch: 18 }, { wch: 20 }];
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, 'Template');
+          XLSX.writeFile(wb, 'BeepTrack_Import_Template.xlsx');
+          showToast('Sample Excel template downloaded!');
+        } else {
+          showToast('Connect to internet once to download .xlsx template');
+        }
+      }
+
+      function parseFlexibleDate(val) {
+        if (val === null || val === undefined || val === '') return addDaysISO(30);
+        // Excel serial date number
+        if (typeof val === 'number' && val > 20000 && val < 90000) {
+          const d = new Date(Math.round((val - 25569) * 86400 * 1000));
+          if (!isNaN(d.getTime())) return toISODate(d);
+        }
+        if (val instanceof Date && !isNaN(val.getTime())) {
+          return toISODate(val);
+        }
+        const s = String(val).trim();
+        // YYYY-MM-DD
+        if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(s)) {
+          const [y, m, d] = s.split('-').map(Number);
+          return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        }
+        // DD/MM/YYYY or DD-MM-YYYY
+        const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+        if (dmy) {
+          let day = parseInt(dmy[1], 10);
+          let mon = parseInt(dmy[2], 10);
+          let yr = parseInt(dmy[3], 10);
+          if (yr < 100) yr += 2000;
+          if (mon > 12 && day <= 12) { const tmp = day; day = mon; mon = tmp; }
+          return `${yr}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        }
+        const parsed = new Date(s);
+        if (!isNaN(parsed.getTime())) return toISODate(parsed);
+        return addDaysISO(30);
+      }
+
+      function pickCol(row, candidates) {
+        const keys = Object.keys(row);
+        for (const cand of candidates) {
+          const hit = keys.find(k => k.trim().toLowerCase() === cand);
+          if (hit !== undefined && row[hit] !== undefined && String(row[hit]).trim() !== '') return row[hit];
+        }
+        for (const cand of candidates) {
+          const hit = keys.find(k => k.trim().toLowerCase().includes(cand));
+          if (hit !== undefined && row[hit] !== undefined && String(row[hit]).trim() !== '') return row[hit];
+        }
+        return '';
+      }
+
+      function handleExcelImportFile(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          try {
+            let rows = [];
+            const buf = e.target.result;
+            const bytes = new Uint8Array(buf);
+            const textPreview = new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim();
+
+            // 1. Try JSON format first (handles .json or JSON-based .abb backup files)
+            if (textPreview.startsWith('{') || textPreview.startsWith('[')) {
+              try {
+                const parsed = JSON.parse(textPreview);
+                if (Array.isArray(parsed)) {
+                  rows = parsed;
+                } else if (parsed && Array.isArray(parsed.products)) {
+                  rows = parsed.products;
+                } else if (parsed && Array.isArray(parsed.items)) {
+                  rows = parsed.items;
+                } else if (parsed && Array.isArray(parsed.data)) {
+                  rows = parsed.data;
+                }
+              } catch (jsonErr) {}
+            }
+
+            // 2. Otherwise parse via SheetJS (handles .xlsx, .xls, .csv, .tsv, or renamed .abb sheets)
+            if (rows.length === 0 && typeof XLSX !== 'undefined') {
+              const wb = XLSX.read(bytes, { type: 'array', cellDates: true });
+              const firstSheet = wb.SheetNames[0];
+              if (firstSheet) {
+                rows = XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { defval: '' });
+              }
+            }
+
+            // 3. Plain CSV/TSV fallback
+            if (rows.length === 0) {
+              const lines = textPreview.split(/\r?\n/).filter(l => l.trim());
+              if (lines.length >= 2) {
+                const sep = lines[0].includes('\t') ? '\t' : ',';
+                const headers = lines[0].split(sep).map(h => h.replace(/^"|"$/g, '').trim());
+                rows = lines.slice(1).map(line => {
+                  const cols = line.split(sep).map(c => c.replace(/^"|"$/g, '').trim());
+                  const obj = {};
+                  headers.forEach((h, i) => { obj[h] = cols[i] || ''; });
+                  return obj;
+                });
+              }
+            }
+
+            if (!rows.length) {
+              showToast('Excel sheet is empty');
+              return;
+            }
+
+            const team = getActiveTeam();
+            let addedCount = 0;
+            rows.forEach(r => {
+              const rawName = String(pickCol(r, ['product name', 'name', 'item', 'product', 'title']) || '').trim();
+              const rawBarcode = String(pickCol(r, ['barcode', 'code', 'ean', 'upc', 'sku']) || '').trim();
+              if (!rawName && !rawBarcode) return;
+
+              const cached = rawBarcode ? state.barcodeCache[rawBarcode] : null;
+              const name = rawName || (cached && cached.name) || ('Item ' + rawBarcode);
+              const rawExpiry = pickCol(r, ['expiry date', 'expiry', 'exp date', 'exp', 'date']);
+              const expiryDate = parseFlexibleDate(rawExpiry);
+              const qtyRaw = String(pickCol(r, ['quantity', 'qty', 'pc', 'pcs', 'count']) || '1pc').trim();
+              const qty = /^\d+$/.test(qtyRaw) ? `${qtyRaw}pc` : (qtyRaw || '1pc');
+              const category = String(pickCol(r, ['category', 'cat', 'group', 'tag']) || (cached && cached.category) || 'Uncategorized').trim();
+              const note = String(pickCol(r, ['note', 'notes', 'memo', 'remark']) || '').trim();
+
+              if (category && !team.categories.includes(category)) {
+                team.categories.push(category);
+              }
+              const photoKey = rawBarcode && photoCache['bc_' + rawBarcode] ? ('bc_' + rawBarcode) : (cached && cached.photoKey ? cached.photoKey : '');
+              team.products.push({
+                id: uid(),
+                barcode: rawBarcode,
+                name,
+                expiryDate,
+                category,
+                qty,
+                note,
+                photoKey,
+                photo: '',
+                emoji: (cached && cached.emoji) ? cached.emoji : '📦',
+                createdAt: addDaysISO(0),
+                addedBy: state.userName
+              });
+              if (rawBarcode) {
+                state.barcodeCache[rawBarcode] = {
+                  ...(state.barcodeCache[rawBarcode] || {}),
+                  name,
+                  category,
+                  photoKey: photoKey || ('bc_' + rawBarcode),
+                  emoji: (cached && cached.emoji) ? cached.emoji : '📦'
+                };
+              }
+              addedCount++;
+            });
+
+            if (addedCount === 0) {
+              showToast('No valid product rows found in sheet');
+              return;
+            }
+            saveState(true);
+            renderAll();
+            closeGenericModal();
+            showToast(`✓ Imported ${addedCount} products from Excel!`);
+          } catch (err) {
+            showToast('Could not read Excel file — check format');
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      }
+
+      function openExcelModal() {
+        const team = getActiveTeam();
+        const html = `
+          <div class="space-y-3">
+            <p class="text-xs text-gray-500">Export your current <strong>${team.products.length}</strong> items to Excel (.xlsx) or bulk-import products from any Excel / CSV sheet.</p>
+            <button id="btn-modal-export-xlsx" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition">
+              <i data-lucide="download" class="w-4 h-4"></i> Export to Excel (.xlsx)
+            </button>
+            <button id="btn-modal-import-xlsx" class="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition">
+              <i data-lucide="upload" class="w-4 h-4"></i> Import File (.xlsx / .csv / .abb / .abb / .json)
+            </button>
+            <button id="btn-modal-template-xlsx" class="w-full py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="file-text" class="w-3.5 h-3.5"></i> Download Sample Excel Template
+            </button>
+            <p class="text-[11px] text-gray-400 leading-relaxed">Supported columns: <code>Barcode</code>, <code>Product Name</code>, <code>Expiry Date</code>, <code>Quantity</code>, <code>Category</code>, <code>Note</code>. Saved barcode photos attach automatically!</p>
+          </div>`;
+        openGenericModal('Import / Export Excel', html);
+        document.getElementById('btn-modal-export-xlsx').addEventListener('click', exportProductsToExcel);
+        document.getElementById('btn-modal-import-xlsx').addEventListener('click', () => {
+          const inp = document.getElementById('excel-import-input');
+          inp.value = '';
+          inp.click();
+        });
+        document.getElementById('btn-modal-template-xlsx').addEventListener('click', downloadExcelTemplate);
+      }
+
+      function openAddCategoryModal() {
+        const html = `
+          <div class="flex gap-2">
+            <input id="new-cat-input" type="text" placeholder="Category name (e.g. Medicines)" class="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-sky-500" />
+            <button id="btn-save-cat" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold">Add</button>
+          </div>`;
+        openGenericModal('Add Category', html);
+        document.getElementById('btn-save-cat').addEventListener('click', () => {
+          const val = document.getElementById('new-cat-input').value.trim();
+          if (!val) return;
+          const team = getActiveTeam();
+          if (!team.categories.includes(val)) {
+            team.categories.push(val);
+            saveState();
+            renderAll();
+            showToast(`Added category "${val}"`);
+          }
+          closeGenericModal();
+        });
+      }
+
+      // ================= EVENT LISTENERS =================
+      document.getElementById('btn-menu').addEventListener('click', openDrawer);
+      document.getElementById('drawer-backdrop').addEventListener('click', closeDrawer);
+      document.getElementById('btn-switch-team').addEventListener('click', openTeamSwitcher);
+      document.getElementById('btn-add-category').addEventListener('click', openAddCategoryModal);
+
+      document.getElementById('btn-alerts').addEventListener('click', openAlertsModal);
+      document.getElementById('btn-banner-view').addEventListener('click', openAlertsModal);
+      document.getElementById('nav-alerts').addEventListener('click', () => { closeDrawer(); openAlertsModal(); });
+      document.getElementById('btn-alerts-back').addEventListener('click', () => document.getElementById('modal-alerts').classList.add('hidden'));
+
+      document.getElementById('btn-invite').addEventListener('click', openMembersModal);
+      document.getElementById('nav-members').addEventListener('click', () => { closeDrawer(); openMembersModal(); });
+      document.getElementById('btn-members-back').addEventListener('click', () => document.getElementById('modal-members').classList.add('hidden'));
+
+      document.getElementById('nav-deleted').addEventListener('click', () => { closeDrawer(); openRecentlyDeleted(); });
+      document.getElementById('nav-excel').addEventListener('click', () => { closeDrawer(); openExcelModal(); });
+      document.getElementById('btn-settings-export-xlsx').addEventListener('click', exportProductsToExcel);
+      document.getElementById('btn-settings-import-xlsx').addEventListener('click', () => {
+        const inp = document.getElementById('excel-import-input');
+        inp.value = '';
+        inp.click();
+      });
+      document.getElementById('excel-import-input').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) handleExcelImportFile(file);
+      });
+      document.getElementById('nav-settings').addEventListener('click', () => { closeDrawer(); openSettingsModal(); });
+      document.getElementById('btn-settings-back').addEventListener('click', () => document.getElementById('modal-settings').classList.add('hidden'));
+      document.getElementById('btn-generic-close').addEventListener('click', closeGenericModal);
+
+      // Search
+      document.getElementById('btn-search-toggle').addEventListener('click', () => {
+        const bar = document.getElementById('search-bar');
+        bar.classList.toggle('hidden');
+        if (!bar.classList.contains('hidden')) {
+          document.getElementById('search-input').focus();
+        } else {
+          state.searchQuery = '';
+          document.getElementById('search-input').value = '';
+          renderAll();
+        }
+      });
+      document.getElementById('search-input').addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        document.getElementById('btn-search-clear').classList.toggle('hidden', !state.searchQuery);
+        renderAll();
+      });
+      document.getElementById('btn-search-clear').addEventListener('click', () => {
+        state.searchQuery = '';
+        document.getElementById('search-input').value = '';
+        document.getElementById('btn-search-clear').classList.add('hidden');
+        renderAll();
+      });
+
+      // Filter pills
+      document.querySelectorAll('.filter-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeFilter = btn.dataset.filter;
+          renderAll();
+        });
+      });
+
+      // FAB -> Scanner
+      document.getElementById('btn-fab-scan').addEventListener('click', openScanner);
+      document.getElementById('btn-scan-close').addEventListener('click', closeScanner);
+      document.getElementById('btn-start-camera').addEventListener('click', startCamera);
+      document.getElementById('btn-scan-manual').addEventListener('click', () => {
+        document.getElementById('quick-barcode-input').focus();
+      });
+      document.getElementById('btn-quick-barcode-go').addEventListener('click', () => {
+        const code = document.getElementById('quick-barcode-input').value.trim();
+        if (!code) { showToast('Enter a barcode number first'); return; }
+        handleBarcodeScanned(code);
+      });
+      document.getElementById('btn-no-barcode').addEventListener('click', () => {
+        handleBarcodeScanned('');
+      });
+      document.querySelectorAll('.demo-barcode-btn').forEach(btn => {
+        btn.addEventListener('click', () => handleBarcodeScanned(btn.dataset.demoBarcode));
+      });
+
+      // Date Picker Controls
+      document.getElementById('btn-toggle-picker-mode').addEventListener('click', () => {
+        const isSpinVisible = !document.getElementById('date-spinner-view').classList.contains('hidden');
+        setPickerViewMode(isSpinVisible ? 'calendar' : 'spinner');
+      });
+      document.querySelectorAll('.date-quick-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const iso = addDaysISO(Number(btn.dataset.offset));
+          const [y, m, d] = iso.split('-').map(Number);
+          pickerDate = { year: y, month: m - 1, day: d };
+          document.getElementById('native-date-input').value = iso;
+          buildSpinnerColumns();
+        });
+      });
+      document.getElementById('btn-date-cancel').addEventListener('click', () => {
+        document.getElementById('modal-date-picker').classList.add('hidden');
+      });
+      document.getElementById('btn-date-ok').addEventListener('click', () => {
+        const isCal = !document.getElementById('date-calendar-view').classList.contains('hidden');
+        let iso = '';
+        if (isCal) {
+          iso = document.getElementById('native-date-input').value || addDaysISO(7);
+        } else {
+          iso = `${pickerDate.year}-${String(pickerDate.month + 1).padStart(2, '0')}-${String(pickerDate.day).padStart(2, '0')}`;
+        }
+        document.getElementById('modal-date-picker').classList.add('hidden');
+        if (pickerCallback) pickerCallback(iso);
+      });
+
+      // Product Modal Controls
+      document.getElementById('btn-product-back').addEventListener('click', () => {
+        document.getElementById('modal-product').classList.add('hidden');
+      });
+      document.getElementById('btn-product-save').addEventListener('click', saveCurrentProduct);
+      document.getElementById('btn-product-delete').addEventListener('click', () => {
+        if (editingProductId) {
+          deleteProductById(editingProductId);
+          document.getElementById('modal-product').classList.add('hidden');
+        }
+      });
+      document.getElementById('btn-open-date-from-edit').addEventListener('click', () => {
+        openDatePicker(draftProduct.expiryDate, (iso) => updateExpiryFieldUI(iso));
+      });
+      async function runManualBarcodeLookup(code, showToasts = true) {
+        if (!code) { if (showToasts) showToast('Enter a barcode first'); return; }
+        if (draftProduct) draftProduct.barcode = code;
+        const statusEl = document.getElementById('lookup-status');
+        if (statusEl) statusEl.textContent = 'Checking server & internet...';
+        const res = await lookupBarcodeSmart(code);
+        applyLookupResultToProductUI(code, res);
+        if (showToasts) {
+          showToast(res && res.name ? 'Product name auto-filled!' : 'Barcode not found — enter manually');
+        }
+      }
+
+      document.getElementById('btn-lookup-internet').addEventListener('click', () => {
+        const code = document.getElementById('field-barcode').value.trim();
+        runManualBarcodeLookup(code, true);
+      });
+
+      let barcodeTypeTimer = null;
+      document.getElementById('field-barcode').addEventListener('input', (e) => {
+        const code = e.target.value.trim();
+        if (draftProduct) draftProduct.barcode = code;
+        clearTimeout(barcodeTypeTimer);
+        if (code.length >= 8 && !document.getElementById('field-name').value.trim()) {
+          barcodeTypeTimer = setTimeout(() => {
+            runManualBarcodeLookup(code, false);
+          }, 700);
+        }
+      });
+
+      // Qty +/- helper
+      function adjustQty(delta) {
+        const input = document.getElementById('field-qty');
+        const match = input.value.trim().match(/^(\d+)\s*(.*)$/);
+        const num = match ? Math.max(1, parseInt(match[1], 10) + delta) : Math.max(1, 1 + delta);
+        const unit = (match && match[2]) ? match[2] : 'pc';
+        input.value = `${num}${unit}`;
+      }
+      document.getElementById('btn-qty-minus').addEventListener('click', () => adjustQty(-1));
+      document.getElementById('btn-qty-plus').addEventListener('click', () => adjustQty(1));
+
+      // Photo Upload (compressed to ~20KB thumbnail so phone photos always save & show on main list)
+      document.getElementById('product-photo-input').addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const compressed = await compressImageFile(file, 240, 0.72);
+        if (compressed) {
+          draftProduct.photo = compressed;
+          updatePhotoPreview(draftProduct.photo, draftProduct.emoji);
+          showToast('Photo captured! Tap SAVE to keep');
+        }
+      });
+
+      // Quick Photo Snap directly from Main Product List thumbnail -> saved permanently in IndexedDB
+      document.getElementById('quick-row-photo-input').addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file || !quickPhotoTargetId) return;
+        const compressed = await compressImageFile(file, 320, 0.75);
+        if (compressed) {
+          const team = getActiveTeam();
+          const prod = team.products.find(p => p.id === quickPhotoTargetId);
+          if (prod) {
+            const pKey = prod.barcode ? ('bc_' + prod.barcode) : ('prod_' + prod.id);
+            await savePhotoToDB(pKey, compressed);
+            prod.photoKey = pKey;
+            prod.photo = '';
+            // Apply same photoKey to any other expiry batches of the same barcode
+            if (prod.barcode) {
+              team.products.forEach(x => { if (x.barcode === prod.barcode) x.photoKey = pKey; });
+              state.barcodeCache[prod.barcode] = {
+                ...(state.barcodeCache[prod.barcode] || { name: prod.name, category: prod.category, emoji: prod.emoji || '📦' }),
+                photoKey: pKey
+              };
+            }
+            saveState();
+            renderAll();
+            showToast('Photo saved permanently!');
+          }
+        }
+        quickPhotoTargetId = null;
+      });
+
+      // Members & Invite Controls
+      document.getElementById('btn-add-member').addEventListener('click', () => {
+        const input = document.getElementById('new-member-name');
+        const name = input.value.trim();
+        if (!name) return;
+        const team = getActiveTeam();
+        team.members.push({ id: uid(), name, role: 'Member' });
+        input.value = '';
+        saveState();
+        renderMembersList(team);
+        renderAll();
+        showToast(`Added ${name} to group`);
+      });
+
+      document.getElementById('btn-copy-invite').addEventListener('click', () => {
+        const team = getActiveTeam();
+        const payload = {
+          name: team.name,
+          inviteCode: team.inviteCode,
+          members: team.members,
+          categories: team.categories,
+          products: team.products.map(p => ({ ...p, photo: '' })) // compact for sharing
+        };
+        const code = 'BEEP:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+        copyText(code);
+      });
+
+      document.getElementById('btn-export-json').addEventListener('click', () => {
+        const team = getActiveTeam();
+        const blob = new Blob([JSON.stringify(team, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${team.name.replace(/\s+/g, '_')}_backup.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Backup JSON downloaded');
+      });
+
+      document.getElementById('btn-import-code').addEventListener('click', () => {
+        const raw = document.getElementById('import-code-input').value.trim();
+        if (!raw) { showToast('Paste an invite code first'); return; }
+        try {
+          let parsed;
+          if (raw.startsWith('BEEP:')) {
+            parsed = JSON.parse(decodeURIComponent(escape(atob(raw.slice(5)))));
+          } else {
+            parsed = JSON.parse(raw);
+          }
+          if (!parsed || !parsed.name || !Array.isArray(parsed.products)) throw new Error('Invalid');
+          const newTeam = {
+            id: uid(),
+            name: parsed.name,
+            inviteCode: parsed.inviteCode || 'GRP-' + Math.floor(1000 + Math.random() * 9000),
+            members: parsed.members || [{ id: uid(), name: state.userName, role: 'Member' }],
+            categories: parsed.categories || ['Uncategorized'],
+            products: parsed.products,
+            deleted: []
+          };
+          state.teams.push(newTeam);
+          state.activeTeamId = newTeam.id;
+          saveState();
+          document.getElementById('modal-members').classList.add('hidden');
+          renderAll();
+          showToast(`Joined group "${newTeam.name}"!`);
+        } catch (e) {
+          showToast('Invalid invite code format');
+        }
+      });
+
+      // Alerts Modal Controls
+      document.getElementById('btn-enable-notif').addEventListener('click', async () => {
+        if (typeof Notification === 'undefined') {
+          showToast('Use .ics Calendar button for phone alerts');
+          return;
+        }
+        try {
+          const perm = await Notification.requestPermission();
+          updateNotifStatusText();
+          if (perm === 'granted') {
+            fireBrowserNotification('BeepTrack Alerts Active', 'You will get same-day expiry notifications!');
+          } else {
+            showToast('Notification permission not granted');
+          }
+        } catch (e) {
+          showToast('Notifications blocked in preview; works when hosted');
+        }
+      });
+      document.getElementById('btn-test-alert').addEventListener('click', () => {
+        const team = getActiveTeam();
+        const due = team.products.filter(p => daysLeft(p.expiryDate) <= 0);
+        const msg = due.length > 0
+          ? `${due[0].name} (${due[0].qty}) expires TODAY!`
+          : 'Sample same-day expiry alert working!';
+        fireBrowserNotification('Expiry Alert', msg);
+      });
+      document.getElementById('btn-download-ics').addEventListener('click', downloadCalendarICS);
+
+      // Settings Controls
+      document.getElementById('btn-save-settings').addEventListener('click', () => {
+        const team = getActiveTeam();
+        state.userName = document.getElementById('set-username').value.trim() || 'User';
+        state.settings.notifTimes = document.getElementById('set-notif-times').value.trim() || '09:00, 12:00, 18:00';
+        state.settings.dateMethod = document.getElementById('set-date-method').value;
+        state.settings.sound = document.getElementById('set-sound').checked;
+        state.settings.serverUrl = document.getElementById('set-server-url').value.trim();
+        state.settings.supabaseUrl = document.getElementById('set-sb-url').value.trim();
+        state.settings.supabaseAnonKey = document.getElementById('set-sb-anon').value.trim();
+        team.name = document.getElementById('set-teamname').value.trim() || team.name;
+        saveState();
+        renderAll();
+        showToast('Settings saved');
+      });
+      document.getElementById('btn-sync-now').addEventListener('click', () => syncWithServer(false));
+      document.getElementById('btn-create-team').addEventListener('click', openTeamSwitcher);
+
+      // Periodic Same-Day Scheduled Time Check (every 60s)
+      setInterval(() => {
+        const now = new Date();
+        const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const times = (state.settings.notifTimes || '').split(',').map(t => t.trim());
+        if (times.includes(hhmm)) {
+          alertedTodayIds.clear();
+          checkSameDayAlerts(true);
+        }
+      }, 60000);
+
+      // Top bar quick sync button
+      document.getElementById('btn-top-sync').addEventListener('click', () => syncWithServer(false));
+
+      // Register PWA Service Worker when hosted over HTTPS
+      if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+
+      // Add Another Expiry Date directly from Edit Product screen
+      document.getElementById('btn-edit-add-batch').addEventListener('click', () => {
+        if (!draftProduct) return;
+        const base = {
+          ...draftProduct,
+          name: document.getElementById('field-name').value.trim() || draftProduct.name,
+          barcode: document.getElementById('field-barcode').value.trim() || draftProduct.barcode,
+          category: document.getElementById('field-category').value || draftProduct.category
+        };
+        document.getElementById('modal-product').classList.add('hidden');
+        startNewBatchFlow(base.barcode || '', base);
+      });
+
+      // Auto-sync when internet reconnects or when user returns to the app
+      window.addEventListener('online', () => scheduleAutoSync(true));
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') scheduleAutoSync(true);
+      });
+
+      // ================= NATIVE ANDROID BACKGROUND NOTIFICATIONS (CAPACITOR) =================
+      function isNativeAndroid() {
+        return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+      }
+
+      async function scheduleNativeExpiryAlarms() {
+        try {
+          if (!window.Capacitor || !window.Capacitor.Plugins || !window.Capacitor.Plugins.LocalNotifications) return;
+          const LN = window.Capacitor.Plugins.LocalNotifications;
+          const perm = await LN.checkPermissions();
+          if (perm.display !== 'granted') {
+            const req = await LN.requestPermissions();
+            if (req.display !== 'granted') return;
+          }
+          // Clear previously scheduled alarms and re-schedule fresh for all upcoming products
+          const pending = await LN.getPending();
+          if (pending && pending.notifications && pending.notifications.length > 0) {
+            await LN.cancel({ notifications: pending.notifications.map(n => ({ id: n.id })) });
+          }
+          const team = getActiveTeam();
+          const now = Date.now();
+          const notifications = [];
+          let notifId = 1000;
+
+          team.products.forEach((p) => {
+            const [y, m, d] = p.expiryDate.split('-').map(Number);
+            // Schedule 9:00 AM same-day expiry alarm (fires even when app is completely closed!)
+            const alarm9 = new Date(y, m - 1, d, 9, 0, 0);
+            if (alarm9.getTime() > now) {
+              notifications.push({
+                id: notifId++,
+                title: 'Expiry Alert TODAY!',
+                body: `${p.name} (${p.qty || '1pc'}) expires today.`,
+                schedule: { at: alarm9, allowWhileIdle: true },
+                smallIcon: 'ic_launcher'
+              });
+            }
+            // Schedule 6:00 PM same-day reminder
+            const alarm18 = new Date(y, m - 1, d, 18, 0, 0);
+            if (alarm18.getTime() > now) {
+              notifications.push({
+                id: notifId++,
+                title: 'Final Expiry Reminder!',
+                body: `${p.name} (${p.qty || '1pc'}) expires tonight.`,
+                schedule: { at: alarm18, allowWhileIdle: true },
+                smallIcon: 'ic_launcher'
+              });
+            }
+          });
+
+          if (notifications.length > 0) {
+            await LN.schedule({ notifications: notifications.slice(0, 60) });
+          }
+        } catch (e) {}
+      }
+
+      // ================= GOOGLE SIGN-IN (SUPABASE AUTH) =================
+      let sbClient = null;
+
+      function getSupabaseClient() {
+        const sbUrl = (state.settings && state.settings.supabaseUrl) ? state.settings.supabaseUrl.trim() : '';
+        const sbKey = (state.settings && state.settings.supabaseAnonKey) ? state.settings.supabaseAnonKey.trim() : '';
+        if (!sbUrl || !sbKey || typeof window.supabase === 'undefined') return null;
+        if (!sbClient) {
+          sbClient = window.supabase.createClient(sbUrl, sbKey, {
+            auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+          });
+        }
+        return sbClient;
+      }
+
+      function showAuthModal() {
+        document.getElementById('auth-error').classList.add('hidden');
+        document.getElementById('modal-auth').classList.remove('hidden');
+        lucide.createIcons();
+      }
+
+      function showAuthError(msg) {
+        const el = document.getElementById('auth-error');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      }
+
+      function applyGoogleUser(supaUser, joinCodeOverride = '') {
+        const email = supaUser.email || supaUser.id;
+        const displayName = (supaUser.user_metadata && (supaUser.user_metadata.full_name || supaUser.user_metadata.name)) || email.split('@')[0];
+        // Deterministic private team code per Google user unless they entered a Team Invite Code
+        let hash = 0;
+        for (let i = 0; i < email.length; i++) hash = ((hash << 5) - hash + email.charCodeAt(i)) | 0;
+        const defaultCode = 'G-' + String(Math.abs(hash) % 900000 + 100000);
+        const teamCode = (joinCodeOverride || defaultCode).toUpperCase();
+
+        state.authUser = {
+          username: email,
+          displayName,
+          teamCode,
+          provider: 'google'
+        };
+        state.userName = displayName;
+
+        let userTeam = state.teams.find(t => t.inviteCode === teamCode);
+        if (!userTeam) {
+          userTeam = {
+            id: 'team_' + teamCode,
+            name: displayName + "'s Store",
+            inviteCode: teamCode,
+            members: [{ id: uid(), name: displayName, role: 'Admin' }],
+            categories: ['Uncategorized', 'Dairy', 'Spices & Masala', 'Snacks', 'Beverages'],
+            products: [],
+            deleted: [],
+            deletedIds: {},
+            restoredIds: {}
+          };
+          state.teams = [userTeam];
+        }
+        state.activeTeamId = userTeam.id;
+        state.activeCategory = 'ALL';
+        saveState(false);
+        document.getElementById('modal-auth').classList.add('hidden');
+        renderAll();
+        scheduleNativeExpiryAlarms();
+        syncWithServer(false);
+        showToast(`Signed in as ${displayName}!`);
+      }
+
+      document.getElementById('btn-google-signin').addEventListener('click', async () => {
+        const joinCode = document.getElementById('auth-teamcode').value.trim().toUpperCase();
+        try { localStorage.setItem('beeptrack_pending_join', joinCode); } catch (e) {}
+        const client = getSupabaseClient();
+        if (!client) {
+          showAuthError('Add your Supabase URL & Publishable Key in Settings -> Server Sync first, or tap "Continue Offline" below.');
+          return;
+        }
+        try {
+          const redirectTo = isNativeAndroid()
+            ? 'com.beeptrack.app://auth-callback'
+            : window.location.origin + window.location.pathname;
+          const { data, error } = await client.auth.signInWithOAuth({
+            provider: 'google',
+            options: { redirectTo, skipBrowserRedirect: isNativeAndroid() }
+          });
+          if (error) { showAuthError(error.message); return; }
+          if (isNativeAndroid() && data && data.url && window.Capacitor.Plugins.Browser) {
+            await window.Capacitor.Plugins.Browser.open({ url: data.url });
+          }
+        } catch (err) {
+          showAuthError('Google Sign-In failed — check internet or Supabase Google provider settings.');
+        }
+      });
+
+      // Handle native Android deep link callback (com.beeptrack.app://auth-callback#access_token=...)
+      if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+        window.Capacitor.Plugins.App.addListener('appUrlOpen', async (event) => {
+          if (event && event.url && event.url.startsWith('com.beeptrack.app://auth-callback')) {
+            if (window.Capacitor.Plugins.Browser) {
+              window.Capacitor.Plugins.Browser.close().catch(() => {});
+            }
+            const client = getSupabaseClient();
+            if (!client) return;
+            const hashPart = event.url.split('#')[1] || '';
+            const params = new URLSearchParams(hashPart);
+            const access_token = params.get('access_token');
+            const refresh_token = params.get('refresh_token');
+            if (access_token && refresh_token) {
+              const { data } = await client.auth.setSession({ access_token, refresh_token });
+              if (data && data.user) {
+                let pendingJoin = '';
+                try { pendingJoin = localStorage.getItem('beeptrack_pending_join') || ''; localStorage.removeItem('beeptrack_pending_join'); } catch (e) {}
+                applyGoogleUser(data.user, pendingJoin);
+              }
+            }
+          }
+        });
+      }
+
+      document.getElementById('btn-auth-guest').addEventListener('click', () => {
+        const joinCode = document.getElementById('auth-teamcode').value.trim().toUpperCase();
+        if (joinCode) {
+          const t = getActiveTeam();
+          t.inviteCode = joinCode;
+        }
+        state.authUser = { username: 'offline', displayName: state.userName || 'My Store', teamCode: getActiveTeam().inviteCode, offlineOnly: true };
+        saveState(false);
+        document.getElementById('modal-auth').classList.add('hidden');
+        renderAll();
+        scheduleNativeExpiryAlarms();
+        if (joinCode) syncWithServer(false);
+        showToast(joinCode ? `Connected to team ${joinCode}` : 'Using Private Offline Mode');
+      });
+
+      document.getElementById('btn-logout').addEventListener('click', async () => {
+        const client = getSupabaseClient();
+        if (client) { try { await client.auth.signOut(); } catch (e) {} }
+        state.authUser = null;
+        saveState(false);
+        document.getElementById('modal-settings').classList.add('hidden');
+        showAuthModal();
+        showToast('Signed out');
+      });
+
+      // ================= SHARE APP & APK =================
+      function shareAppLink() {
+        const appUrl = ((state.settings && state.settings.serverUrl) || 'https://expiry-3pyr.onrender.com').replace(/\/+$/, '');
+        const text = `Track product expiry dates & scan barcodes with BeepTrack: ${appUrl}`;
+        if (navigator.share) {
+          navigator.share({ title: 'BeepTrack Expiry Manager', text, url: appUrl }).catch(() => copyText(appUrl));
+        } else {
+          copyText(appUrl);
+        }
+      }
+
+      function openApkShareModal() {
+        const baseUrl = ((state.settings && state.settings.serverUrl) || 'https://expiry-3pyr.onrender.com').replace(/\/+$/, '');
+        const apkUrl = `${baseUrl}/download-apk`;
+        const html = `
+          <div class="space-y-3">
+            <p class="text-xs text-gray-600 leading-relaxed">Share the direct app link or APK download link. Every new user gets their own Login &amp; private list!</p>
+            <button id="btn-apk-direct-dl" class="w-full py-3 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition">
+              <i data-lucide="download" class="w-4 h-4"></i> Download BeepTrack.apk
+            </button>
+            <button id="btn-apk-share-link" class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center justify-center gap-2 transition">
+              <i data-lucide="share-2" class="w-4 h-4"></i> Share APK Link (WhatsApp / Copy)
+            </button>
+            <a href="https://www.pwabuilder.com/" target="_blank" rel="noopener noreferrer" class="w-full py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Generate Latest APK on PWABuilder
+            </a>
+            <p class="text-[11px] text-gray-400">Tip: Upload your generated <code>BeepTrack.apk</code> to your GitHub repo so the Download APK button works directly for everyone.</p>
+          </div>`;
+        openGenericModal('Share & Download APK', html);
+        document.getElementById('btn-apk-direct-dl').addEventListener('click', () => {
+          window.open(apkUrl, '_blank');
+        });
+        document.getElementById('btn-apk-share-link').addEventListener('click', () => {
+          if (navigator.share) {
+            navigator.share({ title: 'Download BeepTrack APK', text: 'Download BeepTrack Expiry Manager APK:', url: apkUrl }).catch(() => copyText(apkUrl));
+          } else {
+            copyText(apkUrl);
+          }
+        });
+      }
+
+      document.getElementById('btn-share-app').addEventListener('click', shareAppLink);
+      document.getElementById('btn-share-apk').addEventListener('click', openApkShareModal);
+      document.getElementById('nav-share-app').addEventListener('click', () => { closeDrawer(); openApkShareModal(); });
+
+      // Load all IndexedDB photos first, render immediately offline, then show Login if needed
+      loadAllPhotosFromDB().then(async () => {
+        renderAll();
+        scheduleNativeExpiryAlarms();
+        const client = getSupabaseClient();
+        if (client) {
+          try {
+            const { data } = await client.auth.getSession();
+            if (data && data.session && data.session.user) {
+              let pendingJoin = '';
+              try { pendingJoin = localStorage.getItem('beeptrack_pending_join') || ''; localStorage.removeItem('beeptrack_pending_join'); } catch (e) {}
+              applyGoogleUser(data.session.user, pendingJoin);
+              return;
+            }
+          } catch (e) {}
+        }
+        if (!state.authUser) {
+          showAuthModal();
+        } else if (!state.authUser.offlineOnly) {
+          scheduleAutoSync(true);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
