@@ -3112,8 +3112,9 @@
         } catch (e) {}
       }
 
-      // ================= GOOGLE SIGN-IN (SUPABASE AUTH) =================
+      // ================= GOOGLE SIGN-IN (SUPABASE AUTH — PKCE + IMPLICIT + DEEP LINK) =================
       let sbClient = null;
+      let sbListenerAttached = false;
 
       function getSupabaseClient() {
         const sbUrl = ((state.settings && state.settings.supabaseUrl) || 'https://ivfwdpdezpojnyeqhyrj.supabase.co').trim();
@@ -3121,7 +3122,27 @@
         if (!sbUrl || !sbKey || typeof window.supabase === 'undefined') return null;
         if (!sbClient) {
           sbClient = window.supabase.createClient(sbUrl, sbKey, {
-            auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+            auth: {
+              persistSession: true,
+              autoRefreshToken: true,
+              detectSessionInUrl: true,
+              flowType: 'pkce'
+            }
+          });
+        }
+        if (sbClient && !sbListenerAttached) {
+          sbListenerAttached = true;
+          sbClient.auth.onAuthStateChange((event, session) => {
+            if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session && session.user) {
+              let pendingJoin = '';
+              try {
+                pendingJoin = localStorage.getItem('beeptrack_pending_join') || '';
+                localStorage.removeItem('beeptrack_pending_join');
+              } catch (e) {}
+              if (!state.authUser || state.authUser.offlineOnly || state.authUser.username !== (session.user.email || session.user.id)) {
+                applyGoogleUser(session.user, pendingJoin);
+              }
+            }
           });
         }
         return sbClient;
@@ -3142,7 +3163,6 @@
       function applyGoogleUser(supaUser, joinCodeOverride = '') {
         const email = supaUser.email || supaUser.id;
         const displayName = (supaUser.user_metadata && (supaUser.user_metadata.full_name || supaUser.user_metadata.name)) || email.split('@')[0];
-        // Deterministic private team code per Google user unless they entered a Team Invite Code
         let hash = 0;
         for (let i = 0; i < email.length; i++) hash = ((hash << 5) - hash + email.charCodeAt(i)) | 0;
         const defaultCode = 'G-' + String(Math.abs(hash) % 900000 + 100000);
@@ -3181,54 +3201,135 @@
         showToast(`Signed in as ${displayName}!`);
       }
 
+      async function handleOAuthCallbackUrl(callbackUrl) {
+        if (!callbackUrl || !callbackUrl.includes('auth-callback')) return;
+        try {
+          if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser) {
+            window.Capacitor.Plugins.Browser.close().catch(() => {});
+          }
+        } catch (e) {}
+
+        const client = getSupabaseClient();
+        if (!client) {
+          showAuthError('Supabase client failed to load. Check internet connection.');
+          return;
+        }
+
+        try {
+          let pendingJoin = '';
+          try {
+            pendingJoin = localStorage.getItem('beeptrack_pending_join') || '';
+          } catch (e) {}
+
+          // 1. Check PKCE ?code=... (default in Supabase v2)
+          const qIndex = callbackUrl.indexOf('?');
+          if (qIndex !== -1) {
+            const qStr = callbackUrl.slice(qIndex + 1).split('#')[0];
+            const qParams = new URLSearchParams(qStr);
+            const errDesc = qParams.get('error_description') || qParams.get('error');
+            if (errDesc) {
+              showAuthError('Google Sign-In error: ' + errDesc);
+              return;
+            }
+            const code = qParams.get('code');
+            if (code) {
+              showToast('Completing Google Sign-In...');
+              const { data, error } = await client.auth.exchangeCodeForSession(code);
+              if (error) {
+                showAuthError('Sign-In verification failed: ' + error.message);
+                return;
+              }
+              if (data && data.user) {
+                try { localStorage.removeItem('beeptrack_pending_join'); } catch (e) {}
+                applyGoogleUser(data.user, pendingJoin);
+                return;
+              }
+            }
+          }
+
+          // 2. Check Implicit #access_token=... fallback
+          const hIndex = callbackUrl.indexOf('#');
+          if (hIndex !== -1) {
+            const hParams = new URLSearchParams(callbackUrl.slice(hIndex + 1));
+            const access_token = hParams.get('access_token');
+            const refresh_token = hParams.get('refresh_token');
+            if (access_token && refresh_token) {
+              const { data, error } = await client.auth.setSession({ access_token, refresh_token });
+              if (error) {
+                showAuthError('Session error: ' + error.message);
+                return;
+              }
+              if (data && data.user) {
+                try { localStorage.removeItem('beeptrack_pending_join'); } catch (e) {}
+                applyGoogleUser(data.user, pendingJoin);
+                return;
+              }
+            }
+          }
+        } catch (err) {
+          showAuthError('Callback error: ' + (err && err.message ? err.message : 'Try again'));
+        }
+      }
+
       document.getElementById('btn-google-signin').addEventListener('click', async () => {
         const joinCode = document.getElementById('auth-teamcode').value.trim().toUpperCase();
         try { localStorage.setItem('beeptrack_pending_join', joinCode); } catch (e) {}
-        const client = getSupabaseClient();
-        if (!client) {
-          showAuthError('Add your Supabase URL & Publishable Key in Settings -> Server Sync first, or tap "Continue Offline" below.');
+        document.getElementById('auth-error').classList.add('hidden');
+
+        if (typeof window.supabase === 'undefined') {
+          showAuthError('Internet required to load Google Sign-In. Check connection and reopen app.');
           return;
         }
+        const client = getSupabaseClient();
+        if (!client) {
+          showAuthError('Supabase config missing.');
+          return;
+        }
+
+        const btn = document.getElementById('btn-google-signin');
+        btn.disabled = true;
+        btn.style.opacity = '0.7';
+
         try {
-          const redirectTo = isNativeAndroid()
+          const native = isNativeAndroid();
+          const redirectTo = native
             ? 'com.beeptrack.app://auth-callback'
             : window.location.origin + window.location.pathname;
           const { data, error } = await client.auth.signInWithOAuth({
             provider: 'google',
-            options: { redirectTo, skipBrowserRedirect: isNativeAndroid() }
+            options: {
+              redirectTo,
+              skipBrowserRedirect: native,
+              queryParams: { prompt: 'select_account' }
+            }
           });
-          if (error) { showAuthError(error.message); return; }
-          if (isNativeAndroid() && data && data.url && window.Capacitor.Plugins.Browser) {
-            await window.Capacitor.Plugins.Browser.open({ url: data.url });
+          if (error) {
+            showAuthError('Google Sign-In error: ' + error.message);
+            return;
+          }
+          if (native && data && data.url) {
+            if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser) {
+              await window.Capacitor.Plugins.Browser.open({ url: data.url });
+            } else {
+              window.location.href = data.url;
+            }
           }
         } catch (err) {
-          showAuthError('Google Sign-In failed — check internet or Supabase Google provider settings.');
+          showAuthError('Could not start Google Sign-In: ' + (err && err.message ? err.message : 'Check internet'));
+        } finally {
+          btn.disabled = false;
+          btn.style.opacity = '1';
         }
       });
 
-      // Handle native Android deep link callback (com.beeptrack.app://auth-callback#access_token=...)
+      // Handle native Android deep link callback (both live resume AND cold launch!)
       if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
-        window.Capacitor.Plugins.App.addListener('appUrlOpen', async (event) => {
-          if (event && event.url && event.url.startsWith('com.beeptrack.app://auth-callback')) {
-            if (window.Capacitor.Plugins.Browser) {
-              window.Capacitor.Plugins.Browser.close().catch(() => {});
-            }
-            const client = getSupabaseClient();
-            if (!client) return;
-            const hashPart = event.url.split('#')[1] || '';
-            const params = new URLSearchParams(hashPart);
-            const access_token = params.get('access_token');
-            const refresh_token = params.get('refresh_token');
-            if (access_token && refresh_token) {
-              const { data } = await client.auth.setSession({ access_token, refresh_token });
-              if (data && data.user) {
-                let pendingJoin = '';
-                try { pendingJoin = localStorage.getItem('beeptrack_pending_join') || ''; localStorage.removeItem('beeptrack_pending_join'); } catch (e) {}
-                applyGoogleUser(data.user, pendingJoin);
-              }
-            }
-          }
+        window.Capacitor.Plugins.App.addListener('appUrlOpen', (event) => {
+          if (event && event.url) handleOAuthCallbackUrl(event.url);
         });
+        window.Capacitor.Plugins.App.getLaunchUrl().then((res) => {
+          if (res && res.url) handleOAuthCallbackUrl(res.url);
+        }).catch(() => {});
       }
 
       document.getElementById('btn-auth-guest').addEventListener('click', () => {
