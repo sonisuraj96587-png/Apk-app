@@ -906,8 +906,8 @@
             sound: true,
             notifTimes: '09:00, 12:00, 18:00',
             serverUrl: 'https://expiry-3pyr.onrender.com',
-            supabaseUrl: '',
-            supabaseAnonKey: ''
+            supabaseUrl: 'https://ivfwdpdezpojnyeqhyrj.supabase.co',
+            supabaseAnonKey: 'sb_publishable_VB0pC1Xt71-9fCW24oxn9Q_1HDXmmIV'
           },
           syncedPhotoKeys: [],
           barcodeCache: {
@@ -1053,6 +1053,8 @@
             if (parsed && Array.isArray(parsed.teams) && parsed.teams.length > 0) {
               if (!parsed.settings) parsed.settings = {};
               if (!parsed.settings.serverUrl) parsed.settings.serverUrl = 'https://expiry-3pyr.onrender.com';
+              if (!parsed.settings.supabaseUrl) parsed.settings.supabaseUrl = 'https://ivfwdpdezpojnyeqhyrj.supabase.co';
+              if (!parsed.settings.supabaseAnonKey) parsed.settings.supabaseAnonKey = 'sb_publishable_VB0pC1Xt71-9fCW24oxn9Q_1HDXmmIV';
               return parsed;
             }
           }
@@ -3114,8 +3116,8 @@
       let sbClient = null;
 
       function getSupabaseClient() {
-        const sbUrl = (state.settings && state.settings.supabaseUrl) ? state.settings.supabaseUrl.trim() : '';
-        const sbKey = (state.settings && state.settings.supabaseAnonKey) ? state.settings.supabaseAnonKey.trim() : '';
+        const sbUrl = ((state.settings && state.settings.supabaseUrl) || 'https://ivfwdpdezpojnyeqhyrj.supabase.co').trim();
+        const sbKey = ((state.settings && state.settings.supabaseAnonKey) || 'sb_publishable_VB0pC1Xt71-9fCW24oxn9Q_1HDXmmIV').trim();
         if (!sbUrl || !sbKey || typeof window.supabase === 'undefined') return null;
         if (!sbClient) {
           sbClient = window.supabase.createClient(sbUrl, sbKey, {
